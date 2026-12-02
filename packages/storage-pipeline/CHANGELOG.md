@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.46
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @volontariapp/domain-storage@0.14.22
+
 ## 0.3.45
 
 ### Patch Changes

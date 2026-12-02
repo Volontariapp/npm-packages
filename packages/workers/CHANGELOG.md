@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.46
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @volontariapp/outbox@0.11.3
+
 ## 1.4.45
 
 ### Patch Changes

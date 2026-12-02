@@ -1,6 +1,6 @@
 {
   "name": "@volontariapp/storage-pipeline",
-  "version": "0.3.45",
+  "version": "0.3.46",
   "publishConfig": {
     "access": "public",
     "provenance": true
