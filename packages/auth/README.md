@@ -1,56 +1,81 @@
 # @volontariapp/auth
 
-## Overview
-Package `auth` fournissant des utilitaires d'authentification agnostiques en pur Node.js/TypeScript. 
-Contrairement aux solutions fortement couplées, ce package est indépendant de tout framework (notamment NestJS). Cette agnosie permet d'embarquer des fonctions de vérification JWT dans des environnements d'exécution légers (Scripts, Workers sans NestJS, ou API Gateway).
+JWT signing and verification plus the NestJS guards, decorators and interceptor that protect the
+api-gateway (user tokens) and the gRPC microservices (internal token).
 
-## Flux d'Authentification
+This package is coupled to NestJS: `@nestjs/common`, `@nestjs/core`, `@nestjs/microservices` and
+`@grpc/grpc-js` are peer dependencies. Tokens are RS256 JWTs signed and verified with `jose`.
+
+## Token flow
 
 ```mermaid
 sequenceDiagram
     participant Client
-    participant AuthPkg as @volontariapp/auth
-    participant Provider as IDP (ex: Cognito/Firebase)
-    
-    Client->>AuthPkg: Fournit le Bearer Token JWT
-    AuthPkg->>AuthPkg: Parsing du Header et validation structurelle
-    AuthPkg->>Provider: Validation de la signature (JWKS)
-    alt Signature invalide ou Expiré
-        AuthPkg-->>Client: Throw UnauthorizedError
-    else Valide
-        AuthPkg-->>Client: Retourne le Payload décodé (ID, Roles)
+    participant Gateway as api-gateway
+    participant MS as ms-* (gRPC)
+
+    Client->>Gateway: Authorization: Bearer <access token>
+    Gateway->>Gateway: AccessTokenGuard (JwtService.verifyAccessToken)
+    Gateway->>Gateway: RolesGuard (@Roles)
+    Gateway->>MS: gRPC call, metadata x-internal-token (JwtService.signInternal)
+    MS->>MS: GrpcInternalGuard (JwtService.verifyInternal)
+    alt token missing or invalid
+        MS-->>Gateway: UNAUTHENTICATED
+    else valid
+        MS-->>Gateway: response
     end
 ```
 
-## Key Features
-- **Validation JWT** : Fonctions robustes d'analyse, de décodage et de vérification cryptographique des jetons d'accès.
-- **Role-Based Access Control (RBAC)** : Utilitaires pour vérifier l'appartenance à un rôle dans les claims du token.
-- **Agnostique** : Aucune dépendance à `@nestjs/common` ni au contexte d'exécution HTTP.
+## Exports
 
-## Exemple d'Utilisation
+| Export | Role |
+| :--- | :--- |
+| `AuthModule.register` / `registerGateway` / `registerMicroservice` | Global dynamic module. `registerMicroservice` only provides `JwtService`, `GrpcMetadataHelper` and `GrpcInternalGuard` |
+| `JwtService` | `signInternal` / `verifyInternal`, `signAccessToken` / `verifyAccessToken`, `signRefreshToken` / `verifyRefreshToken` |
+| `GrpcMetadataHelper` | `createInternalMetadata(user)`: gRPC `Metadata` carrying the internal token |
+| `AccessTokenGuard`, `RefreshTokenGuard`, `RolesGuard` | HTTP guards (honour `@Public()` and `@Roles()`) |
+| `AccessTokenMiddleware`, `RefreshTokenMiddleware` | HTTP middlewares |
+| `GrpcInternalGuard`, `GrpcInternalInterceptor` | gRPC side: read the `x-internal-token` metadata |
+| `@CurrentUser()`, `@Roles()`, `@Public()`, `@UseRefreshToken()`, `@InternalToken()` | Decorators |
+| `AuthConfig`, `AuthUser` | Types |
+| `AUTH_OPTIONS`, `INTERNAL_TOKEN_METADATA_KEY`, `IS_PUBLIC_KEY`, `IS_REFRESH_TOKEN_KEY`, `ROLES_KEY` | Constants |
 
-L'utilisation se fait de manière fonctionnelle ou via instanciation de service autonome.
+## Configuration (`AuthConfig`)
+
+Key paths point to PEM files: `internalPrivateKeyPath`, `internalPublicKeyPath`,
+`accessTokenPrivateKeyPath`, `accessTokenPublicKeyPath`, `refreshTokenPrivateKeyPath`,
+`refreshTokenPublicKeyPath`. Lifetimes: `internalExpiresIn`, `accessTokenExpiresIn`,
+`refreshTokenExpiresIn`. Caches: `internalTokenReuseSeconds` (default 30),
+`verifiedTokenCacheSeconds` (default 30, failures are never cached), `tokenCacheMaxEntries`
+(default 2000). A service only needs the keys it uses (a microservice only verifies internal tokens).
+
+## Usage
 
 ```typescript
-import { JwtVerifier } from '@volontariapp/auth';
+import { Module } from '@nestjs/common';
+import { AuthModule } from '@volontariapp/auth';
 
-const verifier = new JwtVerifier({
-  jwksUri: 'https://idp.example.com/.well-known/jwks.json',
-  issuer: 'https://idp.example.com',
-  audience: 'volontariapp-api'
-});
+@Module({
+  imports: [
+    AuthModule.registerMicroservice({
+      internalPublicKeyPath: '/etc/keys/internal.pub.pem',
+    }),
+  ],
+})
+export class AppModule {}
+```
 
-async function authenticateRequest(token: string) {
-  try {
-    const payload = await verifier.verify(token);
-    
-    if (!payload.roles.includes('ADMIN')) {
-       throw new Error('Forbidden: Insufficient privileges');
-    }
-    
-    return payload.userId;
-  } catch (error) {
-    throw new Error('Unauthorized');
+```typescript
+import { Controller, UseGuards } from '@nestjs/common';
+import { GrpcMethod } from '@nestjs/microservices';
+import { GrpcInternalGuard } from '@volontariapp/auth';
+
+@Controller()
+@UseGuards(GrpcInternalGuard)
+export class UserQueryController {
+  @GrpcMethod('UserService', 'GetUser')
+  getUser() {
+    // ...
   }
 }
 ```

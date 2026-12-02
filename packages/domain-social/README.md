@@ -1,88 +1,50 @@
 # @volontariapp/domain-social
 
-## Overview & Domain Driven Design (DDD)
+Domain package for the **social graph**: users, posts and events as Neo4j nodes, and the
+relationships between them (follow, like, wish, participation, event to post links). It holds the
+entities, Neo4j repositories, the Postgres `social_edge` repository, domain services and value
+objects used by `ms-social` and `worker-social`.
 
-Le package `domain-social` isole la **logique métier absolue** relative au **Graphe Social** (demandes d'amis, abonnements, relations). 
-Cette logique est complexe (validation croisée des états des deux utilisateurs) et requiert une isolation parfaite vis-à-vis des bases de données orientées graphes (ex: Neo4j) utilisées par l'infrastructure.
+## What it exports
 
-Ce domaine métier (DRY) est partagé entre :
-- `ms-social` (API HTTP/gRPC)
-- Les Workers asynchrones de synchronisation relationnelle
-- Les Post-Processors (Notifications de demandes d'amis)
+All exports come from the root entry point (`src/index.ts`).
 
-## Architecture du Domaine
+| Area | Exports |
+| :--- | :--- |
+| Entities and models | `SocialUserEntity`, `SocialPostEntity`, `SocialEventEntity`; models `SocialUser`, `SocialPost`, `SocialEvent`, `PaginationModel`, `PaginationResultModel` and their mappers |
+| Neo4j repositories | `Neo4jBaseRepository`, `Neo4jSocialUserRepository`, `Neo4jRelationshipRepository`, `Neo4jInteractionRepository`, `Neo4jParticipationRepository`, `Neo4jPublicationRepository`, `Neo4jEventPostLinkRepository`, `Neo4jSocialEdgeRepository`, and their `I*Repository` interfaces |
+| Postgres repository | `PostgresSocialEdgeRepository` (table `social_edge`, the desired state of each relationship) |
+| Services | `SocialUserService`, `RelationshipService`, `InteractionService`, `ParticipationService`, `PublicationService`, `EventPostLinkService`, `SocialEdgeIntentService`, `SocialEdgeApplyService` |
+| Value objects | `UserId`, `PostId`, `EventId`, `RelationshipType`, `PaginationVO`, `PaginationResultVO`, `PaginatedIdsVO`, `PaginatedAttendeesVO`, `SearchExclusionsVO`, batch result VOs |
+| Constants and helpers | `SOCIAL_EDGE_TABLE`, `SOCIAL_EDGE_EMITTER`, `SocialWriteMode`, `parseSocialWriteMode`, `MAX_SOCIAL_BATCH_IDS`, `MAX_SEARCH_EXCLUSION_IDS`, `neo4jReadTransactionTimeoutMs` (env `NEO4J_READ_TRANSACTION_TIMEOUT_MS`), `buildSocialEdgeEventId`, `ensureOutboxMappers` |
 
-```mermaid
-classDiagram
-    direction TB
-    
-    namespace DomainLayer {
-        class RelationService {
-            <<Domain Service>>
-            +requestFriendship(userA, userB)
-            +acceptFriendship(relationId)
-        }
-        class FriendshipRelation {
-            <<Entity>>
-            +id: Uuid
-            +requesterId: Uuid
-            +addresseeId: Uuid
-            +status: RelationStatus
-            +accept()
-            +reject()
-        }
-        class RelationStatus {
-            <<Value Object>>
-            -status: enum
-            +isPending()
-            +isAccepted()
-        }
-        class IRelationRepository {
-            <<Interface>>
-            +save(FriendshipRelation)
-            +findByUsers(userA, userB)
-        }
-    }
+## Write modes
 
-    RelationService --> FriendshipRelation : Manipule
-    FriendshipRelation *-- RelationStatus : Possède
-    RelationService --> IRelationRepository : Injection de dépendance
-```
+`ms-social` has two write modes (`SocialWriteMode`, parsed by `parseSocialWriteMode`, default `sync`):
 
-## Structure des Dossiers
+- `sync`: the request writes Neo4j directly (and can mirror the state into `social_edge`).
+- `async` (Postgres first): `SocialEdgeIntentService` writes the desired state into `social_edge`
+  and a `SOCIAL_EDGE_APPLY` job into `jobs_outbox` in one Postgres transaction. `worker-social` then
+  applies the change to the graph with `SocialEdgeApplyService`. The 409 and 404 error contract comes
+  from the `social_edge` row.
+
+## Project structure
 
 ```text
 src/
-├── entities/           # Entités du graphe social (FriendshipRelation, FollowRelation)
-├── value-objects/      # Status, Type de relation
-├── services/           # Logique métier orchestrant plusieurs noeuds (RelationService)
-├── repositories/       # Contrats d'accès aux données (IRelationRepository)
-└── test/               # Spies et Mocks pour tester le domaine isolé
+├── constants.ts
+├── entities/           # social user, post and event entities
+├── models/ mappers/    # graph models and their mappers
+├── repositories/       # interfaces/, base/, Neo4j and Postgres implementations
+├── services/           # one service per relationship family, social edge intent and apply
+├── value-objects/      # ids, pagination, relationship type, search exclusions
+└── helpers/            # outbox mappers, transactional data source, insert-or-ignore
 ```
 
-## Exemples d'Implémentation
+## Scripts
 
-### Règle Métier dans l'Entité
-
-```typescript
-// entities/friendship-relation.entity.ts
-export class FriendshipRelation {
-  constructor(
-    public readonly id: string,
-    public readonly requesterId: string,
-    public readonly addresseeId: string,
-    public status: RelationStatus // Value Object
-  ) {
-    if (requesterId === addresseeId) {
-      throw new DomainError('INVALID_RELATION', 'User cannot befriend themselves');
-    }
-  }
-
-  public accept(): void {
-    if (!this.status.isPending()) {
-      throw new DomainError('INVALID_TRANSITION', 'Only pending requests can be accepted');
-    }
-    this.status = RelationStatus.ACCEPTED();
-  }
-}
+```bash
+yarn build             # compile to dist/
+yarn test              # unit tests
+yarn test:integration  # integration tests
 ```

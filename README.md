@@ -1,62 +1,58 @@
-# Volontariapp - NPM Packages Monorepo
+# Volontariapp npm packages
 
-[![L libraries](https://img.shields.io/badge/monorepo-libraries-blue.svg)](https://github.com/Volontariapp)
-[![TypeScript](https://img.shields.io/badge/language-TypeScript-blue.svg)](https://www.typescriptlang.org/)
-[![GitNexus](https://img.shields.io/badge/intelligence-GitNexus-orange.svg)](https://gitnexus.vercel.app/)
+Monorepo of the shared `@volontariapp/*` packages: domain logic, asynchronous infrastructure (outbox, workers, post-processors), gRPC contracts and cross-cutting utilities used by the Volontariapp services and the React Native app.
 
-## Project Overview & Value Proposition
+## Overview
 
-Ce monorepo contient le cœur absolu de l'architecture de **Volontariapp**. 
-L'objectif de ce dépôt est de centraliser la logique métier, l'infrastructure asynchrone et les contrats d'interface afin de garantir une architecture **DRY (Don't Repeat Yourself)**, modulaire et hautement résiliente.
+- One Yarn 4 workspace per package under `packages/`, each published to npm under the `@volontariapp` scope.
+- Domain packages (`domain-*`) hold the models, repositories and services of one domain, shared by the matching microservice (`ms-*`), its outbox runner, worker and post-processor.
+- Asynchronous packages implement the Transactional Outbox: rows written in PostgreSQL, pushed to BullMQ (jobs) or Redis Streams (events), consumed by workers and post-processors.
+- `contracts` is generated from [proto-registry](https://github.com/Volontariapp/proto-registry) and safe for the front end; `shared` holds enums and types also used by `nativapp`.
+- Node.js `>=24.14.0` (`package.json` `engines`).
 
-Toutes les librairies ici sont conçues autour de principes stricts de **Clean Architecture** et de **Domain-Driven Design (DDD)**. 
-En externalisant les domaines métiers et les mécanismes complexes (comme le pattern Outbox) dans ces packages NPM internes, nous garantissons que nos Microservices, nos API Gateways, nos Workers et notre Frontend (React Native) partagent exactement les mêmes règles et définitions, tout en restant déployables indépendamment.
+## Dependency views
 
----
-
-## Architecture Globale & Dépendances
-
-Afin de faciliter la lecture, les dépendances du monorepo sont réparties en 3 vues distinctes.
-
-### 1. Consommation des Domaines & Contrats Partagés
-Ce schéma illustre comment les composants applicatifs dépendent des contrats de base et de la logique métier pure (DDD).
+### Domains and shared contracts
 
 ```mermaid
 graph LR
-    subgraph Applicatifs
-        AGW[API Gateway]
-        MS[Microservices]
-        WORK[Workers]
-        PP[Post-Processors]
-        RN[Frontend React Native]
+    subgraph Applications
+        AGW[api-gateway]
+        MS[ms-*]
+        WORK[workers]
+        PP[post-processors]
+        RN[nativapp]
     end
 
-    subgraph Volontariapp Packages
+    subgraph Packages
         S["@volontariapp/shared"]
-        
-        DOM["Domaines Isolés (@volontariapp/domain-*)"]
+        C["@volontariapp/contracts"]
+        DOM["@volontariapp/domain-*"]
     end
 
     MS --> DOM
     WORK --> DOM
     PP --> DOM
     RN --> S
+    RN --> C
     MS --> S
     AGW --> S
+    AGW --> C
 ```
 
-### 2. Architecture Asynchrone (Outbox & Workers)
-Ce schéma détaille le circuit des messages asynchrones entre les bases de données et les brokers d'événements.
+### Asynchronous flow (outbox, workers, post-processors)
 
 ```mermaid
 graph LR
-    subgraph Applicatifs
-        MS[Microservices]
-        WK[Workers]
-        PP[Post-Processors]
+    subgraph Applications
+        MS[ms-*]
+        OR[outbox-runners]
+        WK[workers-runners]
+        PP[post-processors-runner]
     end
 
-    subgraph Packages Asynchrones
+    subgraph Packages
+        DB["database (outbox engine)"]
         OB["outbox"]
         WKB["workers"]
         PPB["post-processors"]
@@ -64,120 +60,139 @@ graph LR
     end
 
     MS --> OB
+    MS --> DB
+    OR --> OB
+    OB --> DB
     WK --> WKB
     PP --> PPB
-    PP --> MSG
     OB --> MSG
-    WK --> MSG
+    WKB --> MSG
+    PPB --> MSG
 ```
 
-### 3. Core, Utilitaires Node.js & Écosystème NestJS
-Cette vue regroupe toutes les librairies agnostiques de bas niveau ainsi que les adaptateurs spécifiques au framework NestJS.
+### Core utilities and NestJS adapters
 
 ```mermaid
 graph LR
-    subgraph Applicatifs
-        AGW[API Gateway]
-        MS[Microservices]
+    subgraph Applications
+        AGW[api-gateway]
+        MS[ms-*]
     end
 
-    subgraph Core & Utilitaires
+    subgraph Core
         CFG["config"]
         DB["database"]
-        AUTH["auth"]
         LOG["logger"]
+        BR["bridge"]
     end
-    
-    subgraph Adaptateurs NestJS & Qualité
+
+    subgraph NestJS
+        AUTH["auth"]
         ERRN["errors-nest"]
         CNTN["contracts-nest"]
         VAL["validation-nest"]
         BRN["bridge-nest"]
-        HC["health-check"]
+        HCN["health-check-nest"]
     end
 
     MS --> DB
     MS --> VAL
     MS --> CFG
+    MS --> AUTH
     AGW --> AUTH
     MS --> ERRN
+    AGW --> ERRN
     MS --> CNTN
+    AGW --> CNTN
+    MS --> BRN
     AGW --> BRN
+    BRN --> BR
 ```
 
----
+## Packages
 
-## Catalogue des Packages Internes
+### Domains
 
-Cliquez sur les liens ci-dessous pour consulter la documentation détaillée de chaque composant, ses diagrammes d'architecture et ses exemples d'utilisation.
+- [`@volontariapp/domain-user`](packages/domain-user/README.md): users, authentication, badges.
+- [`@volontariapp/domain-event`](packages/domain-event/README.md): events, geocoding, change data capture triggers.
+- [`@volontariapp/domain-post`](packages/domain-post/README.md): posts and comments.
+- [`@volontariapp/domain-social`](packages/domain-social/README.md): social graph on Neo4j (follows, participations).
+- [`@volontariapp/domain-storage`](packages/domain-storage/README.md): file storage enums, value objects, policies, URL helpers, models.
+- [`@volontariapp/domain-ranking`](packages/domain-ranking/README.md): event recommendation ranking, scoring services and the `RankingScorer` port.
 
-### Domaines Métiers Isolés (Core Domain)
-Ces packages encapsulent les règles métiers pures (Entités, Value Objects, Domain Services). Ils sont totalement agnostiques de l'infrastructure (pas de HTTP, pas de requêtes SQL directes).
-- [`@volontariapp/domain-event`](packages/domain-event/README.md) : Gestion du cycle de vie des Événements.
-- [`@volontariapp/domain-post`](packages/domain-post/README.md) : Logique de publication et de modération des Actualités.
-- [`@volontariapp/domain-social`](packages/domain-social/README.md) : Validation des relations et du graphe d'amis.
-- [`@volontariapp/domain-user`](packages/domain-user/README.md) : Modélisation stricte de l'Identité et du Profil.
+### Asynchronous infrastructure
 
-### Asynchronisme & Event-Driven (Outbox Pattern)
-Ces packages orchestrent le flux asynchrone pour garantir la cohérence des données (Problème de la double écriture).
-- [`@volontariapp/outbox`](packages/outbox/README.md) : L'implémentation robuste du Transactional Outbox Pattern (Dispatch, Polling, Pushing vers Redis).
-- [`@volontariapp/workers`](packages/workers/README.md) : Les classes de base pour consommer les jobs via BullMQ et maintenir la traçabilité SQL (Audit).
-- [`@volontariapp/post-processors`](packages/post-processors/README.md) : Traitements asynchrones réagissant aux événements métier finalisés.
-- [`@volontariapp/messaging`](packages/messaging/README.md) : Validation des payloads événementiels circulant dans le bus de messages.
+- [`@volontariapp/outbox`](packages/outbox/README.md): writers, consumers, dispatchers, pushers and repositories for `jobs_outbox` and `event_queue`.
+- [`@volontariapp/workers`](packages/workers/README.md): `BaseWorker` for BullMQ workers, with `job_audit` and idempotency.
+- [`@volontariapp/post-processors`](packages/post-processors/README.md): base classes for Redis Streams consumers (retries, DLQ, circuit breaker).
+- [`@volontariapp/messaging`](packages/messaging/README.md): job, event, WebSocket and saga contracts.
 
-### Core & Agnostiques (Pure Node.js)
-Ces librairies sont exécutables n'importe où, y compris dans des scripts légers sans dépendre de frameworks lourds.
-- [`@volontariapp/auth`](packages/auth/README.md) : Analyse et validation cryptographique JWT.
-- [`@volontariapp/config`](packages/config/README.md) : Validation des variables d'environnement (Fail Fast).
-- [`@volontariapp/crypto`](packages/crypto/README.md) : Utilitaires de chiffrement, hachage et sécurisation des données.
-- [`@volontariapp/database`](packages/database/README.md) : Centralisation des connexions TypeORM et utilitaires SQL.
-- [`@volontariapp/logger`](packages/logger/README.md) : Service de journalisation structuré et agnostique.
-- [`@volontariapp/shared`](packages/shared/README.md) : **Partagé avec le Frontend**. Contient les DTOs, Enums et contrats communs.
+### Storage
 
-### Gestion d'Erreurs & Utilitaires NestJS
-- [`@volontariapp/errors`](packages/errors/README.md) : Standardisation absolue de `DomainError` et `InfrastructureError`.
-- [`@volontariapp/errors-nest`](packages/errors-nest/README.md) : Filtres globaux NestJS pour traduire les erreurs standard en codes HTTP.
-- [`@volontariapp/validation-nest`](packages/validation-nest/README.md) : Pipes et validateurs personnalisés pour les contrôleurs NestJS.
-- [`@volontariapp/contracts`](packages/contracts/README.md) : Typages générés à partir des définitions Protobuf (gRPC).
-- [`@volontariapp/contracts-nest`](packages/contracts-nest/README.md) : Wrappers pour instancier les clients gRPC dans NestJS.
-- [`@volontariapp/bridge`](packages/bridge/README.md) : Logique de communication transversale bas niveau.
-- [`@volontariapp/bridge-nest`](packages/bridge-nest/README.md) : Connecteurs Bridge injectables pour le framework NestJS.
+- [`@volontariapp/storage-pipeline`](packages/storage-pipeline/README.md): S3 client, presigned POST, magic bytes, clamd scanner, image re-encoding.
+- [`@volontariapp/storage-client`](packages/storage-client/README.md): NestJS gRPC client of `ms-storage` for file attachment.
 
-### Qualité & Observabilité
-- [`@volontariapp/eslint-config`](packages/eslint-config/README.md) : Normes de qualité statique transverses.
-- [`@volontariapp/monitoring`](packages/monitoring/README.md) : Implémentation du Distributed Tracing via OpenTelemetry.
-- [`@volontariapp/health-check`](packages/health-check/README.md) : Logique de sondes de vitalité pures.
-- [`@volontariapp/health-check-nest`](packages/health-check-nest/README.md) : Terminus et contrôleurs de vitalité pour NestJS.
-- [`@volontariapp/testing`](packages/testing/README.md) : Outils partagés pour simplifier les tests unitaires et E2E.
+### Core
 
----
+- [`@volontariapp/shared`](packages/shared/README.md): enums and types shared with the front end, including the `Streams` enum.
+- [`@volontariapp/config`](packages/config/README.md): typed configuration loading, fail fast.
+- [`@volontariapp/database`](packages/database/README.md): TypeORM base repository and mapper, outbox engine, job audit and gather state models.
+- [`@volontariapp/bridge`](packages/bridge/README.md): PostgreSQL, Neo4j and Redis connection providers.
+- [`@volontariapp/crypto`](packages/crypto/README.md): encryption, hashing and HMAC helpers.
+- [`@volontariapp/logger`](packages/logger/README.md): structured logger with personal data masking.
+- [`@volontariapp/errors`](packages/errors/README.md): typed errors carrying HTTP and gRPC codes (`BaseError`, `BaseApiError`).
 
-## Cycle de Vie des Paquets & CI/CD Stricte
+### NestJS and gRPC
 
-Ce monorepo impose des règles absolues concernant le versionnage pour empêcher de casser la production.
+- [`@volontariapp/auth`](packages/auth/README.md): JWT and internal token services, guards and decorators for NestJS.
+- [`@volontariapp/contracts`](packages/contracts/README.md): TypeScript types generated from the Protobuf contracts.
+- [`@volontariapp/contracts-nest`](packages/contracts-nest/README.md): NestJS gRPC client and server helpers.
+- [`@volontariapp/errors-nest`](packages/errors-nest/README.md): global exception filter, named errors and Swagger error responses.
+- [`@volontariapp/validation-nest`](packages/validation-nest/README.md): `GrpcValidationPipe`.
+- [`@volontariapp/bridge-nest`](packages/bridge-nest/README.md): NestJS modules for the bridge providers.
 
-> [!CAUTION]
-> **Règle d'or du Versioning** :
-> Toute modification de code nécessite l'ajout d'un **Changeset** via `yarn changeset add`.
-> Il est **formellement interdit** de publier ou de "bump" manuellement la version d'un package sans que le pipeline d'intégration continue ne soit passé avec succès.
+### Quality and observability
 
-### Flux de travail développeur
-1. Modifications dans un ou plusieurs sous-packages.
-2. Lancer `yarn build` pour s'assurer de l'absence d'erreurs TypeScript croisées.
-3. Lancer `yarn changeset add` et décrire la nature du changement (patch/minor/major).
-4. Lancer `yarn changeset version` pour appliquer et synchroniser la nouvelle version.
-5. Pousser sur une PR. La CI (GitHub Actions) exécutera le linting, les tests, et créera automatiquement une PR de release.
+- [`@volontariapp/eslint-config`](packages/eslint-config/README.md): shared ESLint flat config.
+- [`@volontariapp/monitoring`](packages/monitoring/README.md): OpenTelemetry tracing and metrics.
+- [`@volontariapp/health-check`](packages/health-check/README.md): health providers for existing connections.
+- [`@volontariapp/health-check-nest`](packages/health-check-nest/README.md): NestJS `HealthModule`.
+- [`@volontariapp/testing`](packages/testing/README.md): shared test mocks and helpers.
 
----
+## Getting started
 
-## Intelligence de Code (GitNexus)
-
-Ce projet utilise **GitNexus** pour cartographier les relations entre les librairies partagées et détecter l'impact des changements sur l'ensemble de l'écosystème Volontariapp.
-
-Pour visualiser le graphe localement :
 ```bash
-npx gitnexus serve
+yarn install
+yarn build      # all workspaces, in topological order
+yarn lint
+yarn test
+yarn create-package   # interactive scaffold of a new package
 ```
-Ou visitez [GitNexus Dashboard](https://gitnexus.vercel.app/).
 
----
+Inside one package: `yarn workspace @volontariapp/<package> build` (or `test`, `lint`).
+
+## Versioning and release
+
+Every change to a package's code needs a changeset and a version bump on the same branch:
+
+1. Change one or more packages, then run `yarn build` and `yarn test`.
+2. `yarn changeset add`, choose the packages and the bump (patch, minor, major).
+3. `yarn changeset version` once per branch: it writes the new versions and the `CHANGELOG.md` entries (internal dependents receive a patch bump).
+4. Open a pull request.
+
+CI (`.github/workflows/ci.yml`, calling the reusable `npm-packages-pipeline.yml` of [ci-tools](https://github.com/Volontariapp/ci-tools)):
+
+- `check-changelogs`: for each package with a changed file, `CHANGELOG.md` must contain the version in `package.json`.
+- Build and test of the packages whose `package.json` or `CHANGELOG.md` changed, and of their internal dependents.
+- On a pull request: snapshot versions `<version>-snap-<short sha>` published under the `next` dist-tag and listed in a PR comment.
+- On `main`: publication of the versions written in `package.json`, then an update of the `npm-packages` submodule of the `deploy` repository.
+- `job-emergency-release.yml`: manual emergency release.
+
+Consumers then move to the new version with `yarn up @volontariapp/<package>@<version>`.
+
+## Related repositories
+
+- [proto-registry](https://github.com/Volontariapp/proto-registry): Protobuf contracts, source of `contracts` and `contracts-nest`.
+- [ci-tools](https://github.com/Volontariapp/ci-tools): shared CI workflows and local docker-compose.
+- [outbox-runners](https://github.com/Volontariapp/outbox-runners), [workers-runners](https://github.com/Volontariapp/workers-runners), [post-processors-runner](https://github.com/Volontariapp/post-processors-runner): runtime processes built on these packages.
+- [Volontariapp organization](https://github.com/Volontariapp)

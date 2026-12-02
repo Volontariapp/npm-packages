@@ -1,75 +1,49 @@
 # @volontariapp/domain-post
 
-## Overview & Domain Driven Design (DDD)
+Domain package for **posts**, their media and **comments**. It holds the entities, TypeORM models,
+Postgres repositories and domain services of the `ms-post` database.
 
-Le package `domain-post` contient la **logique métier absolue** relative aux **Actualités (Posts)**. 
-Tout comme les autres packages de domaine, il est construit autour des principes de la **Clean Architecture**. Il garantit une isolation parfaite entre les règles de gestion d'un Post et la tuyauterie de l'infrastructure (serveur HTTP, bases de données, Kafka/Redis).
+It is consumed by `ms-post` and by the runners of the post domain.
 
-Ce package est partagé entre :
-- `ms-post` (API)
-- Les Workers asynchrones de traitement d'images/posts
-- Les Post-Processors (Notifications, Flux)
+## What it exports
 
-## Architecture du Domaine
+All exports come from the root entry point (`src/index.ts`). Importing the package calls
+`registerPostMappings()`, which registers the entity/model mappings.
 
-```mermaid
-graph TD
-    subgraph "Domain Layer (Pure TypeScript)"
-        PS[PostService]
-        PE[PostEntity]
-        VO[ContentValueObject]
-        IR[IPostRepository]
-        
-        PS -->|Manipule| PE
-        PE -->|Contient| VO
-        PS -->|Persiste via| IR
-    end
-    
-    subgraph "Infrastructure Layer"
-        PGR[PostgresPostRepository]
-        API[NestJS PostController]
-        
-        PGR -.->|Implémente| IR
-        API -->|Invoque| PS
-    end
-```
+| Area | Exports |
+| :--- | :--- |
+| Entities | `PostEntity`, `PostMediaEntity`, `CommentEntity` |
+| TypeORM models | `PostModel`, `PostMediaModel`, `CommentModel`, `registerPostMappings` |
+| Repositories | interfaces `IPostRepository`, `ICommentRepository` (and option types such as `CreatePostWithMediaOptions`, `ListPaginatedPostsOptions`); implementations `PostgresPostRepository`, `PostgresCommentRepository` |
+| Services | `PostService`, `CommentService` |
+| Enums | `PostMediaStatus`, `PostMediaScanStatus` |
+| Constants | `DELETED_COMMENT_PLACEHOLDER`, `MAX_AUTHOR_IDS_PER_READ`, `MAX_RECENT_POSTS_PER_READ`, `MAX_POSTS_BY_IDS`, `MAX_COMMENTS_BY_AUTHOR` |
 
-## Structure des Dossiers
+The Postgres repositories write their domain events (for example `POST_CREATED`, `POST_DELETED`)
+into the `event_queue` table in the same transaction as the data change, with
+`EventQueueEntity.createEvent` from `@volontariapp/database` (transactional outbox).
+
+## Project structure
 
 ```text
 src/
-├── entities/           # PostEntity, CommentEntity, LikeEntity
-├── value-objects/      # PostContent (validation de longueur, profanité)
-├── services/           # FeedGenerationService, PostModerationService
-├── repositories/       # Interfaces (IPostRepository) et Implémentations SQL
-└── test/               # Stubs et Factories
+├── constants/          # read limits and placeholders
+├── entities/           # PostEntity, PostMediaEntity, CommentEntity
+├── enums/              # media status enums
+├── models/             # TypeORM models and mappers
+├── repositories/       # interfaces/ and Postgres implementations
+├── services/           # PostService, CommentService
+└── test/               # factories, mocks, integration setup and migrations
 ```
 
-## Exemples d'Implémentation
+## Scripts
 
-### L'Entité Post et l'encapsulation
-
-```typescript
-// entities/post.entity.ts
-export class PostEntity {
-  private constructor(
-    public readonly id: string,
-    public readonly authorId: string,
-    public content: PostContent, // Value Object
-    public isPublished: boolean
-  ) {}
-
-  // Constructeur statique pour forcer la validation à la création
-  public static create(authorId: string, contentText: string): PostEntity {
-    const content = new PostContent(contentText);
-    return new PostEntity(uuidv4(), authorId, content, false);
-  }
-
-  public publish(): void {
-    if (this.content.isEmpty()) {
-      throw new DomainError('POST_EMPTY', 'Cannot publish an empty post');
-    }
-    this.isPublished = true;
-  }
-}
+```bash
+yarn build             # compile to dist/
+yarn test              # unit tests
+yarn test:integration  # integration tests against a real PostgreSQL
+yarn migration:run     # run the test migrations (src/test/data-source.ts)
 ```
+
+The test migrations in `src/test/migrations/` are copies of the `ms-post` migrations. Keep them in
+sync when the schema changes.

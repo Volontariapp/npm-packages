@@ -1,40 +1,47 @@
 # @volontariapp/storage-pipeline
 
-Pipeline d'infrastructure de stockage et de traitement des fichiers pour Volontariapp.
+File storage and processing pipeline for Volontariapp.
 
-Ce package centralise la chaîne de traitement et de sécurisation des uploads multimédias, partagée entre `ms-storage` (traitement synchrone) et `worker-storage` (traitement asynchrone).
+This package holds the processing and hardening chain for uploaded media. It is shared by
+`ms-storage` (synchronous processing) and `worker-storage` (asynchronous processing). Entity types,
+validation policies and object keys come from `@volontariapp/domain-storage`.
 
-## Fonctionnalités
+## Features
 
-1. **Client S3 Quarantaine & Public (`S3StorageClient`)** :
-   - Lecture, existence et téléchargement d'objets en quarantaine (`volontariapp-private`).
-   - Publication vers le bucket public (`volontariapp-public`).
-   - Nettoyage automatique des fichiers rejetés ou libérés.
+1. **Quarantine and public S3 client (`S3StorageClient`)**:
+   - Head, read (buffer or stream), write and delete objects in the private quarantine bucket.
+   - Publish to the public bucket, copy objects, check public object existence.
+   - Batch deletion of quarantine and public objects.
 
-2. **Génération de formulaires POST d'upload signés (`PresignedPostSigner`)** :
-   - Signature avec `publicEndpoint` (accessible depuis le client mobile / web).
-   - Verrouillage strict de la clé sur `quarantine/${fileId}`.
-   - Contrôle strict du `Content-Type` déclaré et de la plage de taille `[1, maxSizeBytes]`.
+2. **Signed upload POST policies (`PresignedPostSigner`)**:
+   - Signed with `publicEndpoint` (reachable from the mobile and web clients).
+   - Key locked to `quarantine/<fileId>`.
+   - Exact `Content-Type` match and size range `[1, maxSizeBytes]`.
 
-3. **Validation Magic Bytes (`validateMagicBytes`, `detectMimeType`)** :
-   - Inspection des en-têtes réels pour les formats JPEG (`FF D8 FF`), PNG (`89 50 4E 47 0D 0A 1A 0A`) et WebP (`RIFF...WEBP`).
-   - Détection et rejet immédiat des fichiers SVG, scripts et balises HTML / polyglottes.
+3. **Magic bytes validation (`validateMagicBytes`, `detectMimeType`, `isSvgOrScript`)**:
+   - Checks the real header bytes for JPEG (`FF D8 FF`), PNG (`89 50 4E 47 0D 0A 1A 0A`),
+     WebP (`RIFF...WEBP`), and HEIC/HEIF (`ftyp`).
+   - Rejects SVG, XML, HTML and script content (polyglots) immediately.
 
-4. **Client Antivirus ClamAV (`ClamdClient`)** :
-   - Communication TCP directe avec le démon `clamd` via le protocole `zINSTREAM\0`.
-   - Streaming mémoire en chunks sans écriture disque.
-   - Distinction stricte entre infection (`MALWARE`) et panne d'infrastructure (`ScannerTechnicalError`).
+4. **ClamAV client (`ClamdClient`)**:
+   - Direct TCP connection to the `clamd` daemon with the `zINSTREAM\0` protocol.
+   - In-memory chunked streaming, no disk writes (`scanBuffer`, `scanStream`, `ping`).
+   - Strict distinction between an infection (`MALWARE` rejection) and an infrastructure failure
+     (`ScannerTechnicalError`).
 
-5. **Décodeur & Ré-encodeur d'Images (`ImageTransformer`)** :
-   - Utilisation de `sharp` pour assainir et normaliser les images.
-   - Protection contre les bombes de décompression (`limitInputPixels`).
-   - Orientation EXIF automatique avant suppression des métadonnées.
-   - Suppression complète de toutes les métadonnées (EXIF, coordonnées GPS / PII, XMP).
-   - Redimensionnement et conversion automatique vers le format cible (`webp` ou `png`) selon la politique d'entité (`OutputPolicy`).
+5. **Image decoder and re-encoder (`ImageTransformer`)**:
+   - Uses `sharp` to sanitize and normalize images.
+   - Protection against decompression bombs (`limitInputPixels`, default 25,000,000 pixels).
+   - EXIF auto-orientation before metadata removal.
+   - Removes all metadata (EXIF, GPS coordinates, XMP).
+   - Resizes and converts to the target format (`webp` or `png`) according to the entity output policy.
 
-6. **Orchestrateur Complet (`StoragePipelineService`)** :
-   - Exécution ordonnée du pipeline complet de traitement selon le RFC de stockage.
-   - Gestion de la commutativité et non-suppression de la quarantaine sur erreur technique du scanner.
+6. **Full orchestrator (`StoragePipelineService`)**:
+   - `generateUploadPost(params)` signs the upload POST.
+   - `processFile(params)` runs, in order: quarantine head and size check, download, magic bytes,
+     antivirus scan, image transformation, publication to the public bucket, quarantine cleanup.
+   - A `ScannerTechnicalError` is propagated without deleting the quarantine object, so the caller
+     can switch to asynchronous processing or answer 503.
 
 ## Installation
 
@@ -42,10 +49,11 @@ Ce package centralise la chaîne de traitement et de sécurisation des uploads m
 yarn add @volontariapp/storage-pipeline
 ```
 
-## Utilisation
+## Usage
 
 ```typescript
-import { StoragePipelineService, EntityType } from '@volontariapp/storage-pipeline';
+import { StoragePipelineService } from '@volontariapp/storage-pipeline';
+import { EntityType } from '@volontariapp/domain-storage';
 
 const pipeline = new StoragePipelineService({
   s3: {
@@ -65,14 +73,14 @@ const pipeline = new StoragePipelineService({
   },
 });
 
-// 1. Signature POST d'upload
+// 1. Sign the upload POST
 const presigned = await pipeline.generateUploadPost({
   fileId: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
   declaredMimeType: 'image/jpeg',
   maxSizeBytes: 10 * 1024 * 1024,
 });
 
-// 2. Traitement du fichier après upload
+// 2. Process the file once it is uploaded
 const result = await pipeline.processFile({
   fileId: 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
   entityType: EntityType.POST,
@@ -81,8 +89,20 @@ const result = await pipeline.processFile({
 });
 
 if (result.status === 'CLEAN') {
-  console.log(`Fichier publié avec succès: ${result.publicUrl}`);
+  console.log(`File published: ${result.publicUrl}`);
 } else {
-  console.warn(`Fichier rejeté: ${result.rejectionReason}`);
+  console.warn(`File rejected: ${result.rejectionReason}`);
 }
+```
+
+An optional `transformer` key (`maxInputPixels`, `webpQuality`, `pngCompressionLevel`) tunes the
+`ImageTransformer`.
+
+## Scripts
+
+```bash
+yarn build             # compile to dist/
+yarn test              # unit tests
+yarn test:unit         # same as yarn test
+yarn test:integration  # integration tests
 ```

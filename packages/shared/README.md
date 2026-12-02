@@ -1,66 +1,28 @@
 # @volontariapp/shared
 
-## Overview
-Le package `shared` est l'espace transverse par excellence. **C'est le seul package backend qui a vocation à être partagé avec le Front-End** (application mobile React Native `nativapp/`).
-Il agit comme le "Contrat commun" entre tous les acteurs du système, garantissant que le client et le serveur parlent exactement le même langage (mêmes types, mêmes validations de base).
+Enums, types, constants and pure calculators shared by the backend and the React Native app ([nativapp](https://github.com/Volontariapp/nativapp)). It has no runtime dependency, so it loads on both sides.
 
-## Diagramme de Dépendance Transversale
+## Exports
 
-```mermaid
-graph TD
-    S(Package @volontariapp/shared)
-    
-    subgraph "Backend (Microservices)"
-        MS1[ms-user]
-        MS2[ms-post]
-        AGW[api-gateway]
-    end
-    
-    subgraph "Frontend (Mobile)"
-        RN[nativapp / React Native]
-    end
-    
-    S -.->|Imports Types/DTOs| MS1
-    S -.->|Imports Types/DTOs| MS2
-    S -.->|Imports Types/DTOs| AGW
-    S -.->|Imports Types/DTOs| RN
-```
+| Area | Exports |
+| :--- | :--- |
+| Enums | `UserRoles` (`ORGANIZATION`, `VOLUNTEER`, `ADMIN`), `TagsNames`, `ServiceType`, `SagaStatus`, Redis stream names (`UserStream`, `EventStream`, `PostStream`, `SocialStream`, `StorageStream`, `RankingStream`, `WebsocketStream`, merged in `Streams`) |
+| Types | `JwtPayload` (`id`, `role`), `EventLocation` |
+| Constants | `DELETED_USER_ID` (placeholder author of content left by deleted accounts) |
+| Event scoring | `computeEventScoring`, `computeDurationAlpha`, `SCORING_FORMULA_VERSION`, `DURATION_ALPHA_TIERS`, related constants and interfaces |
+| Badges | `BADGE_CATALOG`, `getBadgeRule`, `getBadgePoints`, `computeBadgeProgress`, `BADGE_METRICS`, `BADGE_POINTS_VERSION` |
 
-## Key Features
-- **Interfaces Communes (DTOs)** : Contrats d'API indépendants de toute logique serveur ou base de données.
-- **Utilitaires Purs** : Helpers de formatage de dates, manipulation de chaînes (ex: Capitalize, Slugify), utiles partout.
-- **Enums et Constantes** : Définition des statuts globaux (ex: `UserRole`, `EventStatus`) pour éviter la duplication des magic strings.
-
-## Exemple d'Utilisation
-
-### Définition dans `shared`
-
-```typescript
-// src/enums/user-roles.enum.ts
-export enum UserRole {
-  ADMIN = 'ADMIN',
-  MODERATOR = 'MODERATOR',
-  USER = 'USER'
-}
-
-// src/dtos/user-profile.dto.ts
-export interface UserProfileDto {
-  id: string;
-  username: string;
-  role: UserRole;
-  createdAt: string; // Format ISO
-}
-```
-
-### Consommation côté React Native (Frontend)
+## Usage
 
 ```tsx
-import { UserRole, UserProfileDto } from '@volontariapp/shared';
+import { UserRoles, type JwtPayload } from '@volontariapp/shared';
 
-const ProfileBadge = ({ profile }: { profile: UserProfileDto }) => {
-  if (profile.role === UserRole.ADMIN) {
-    return <Badge color="red">Administrateur</Badge>;
-  }
-  return <Badge color="blue">Membre</Badge>;
-};
+const isOrganization = (user: JwtPayload) => user.role === UserRoles.ORGANIZATION;
+```
+
+## Scripts
+
+```bash
+yarn build   # tsc
+yarn test    # node --test on the compiled scoring and badge specs (build first)
 ```

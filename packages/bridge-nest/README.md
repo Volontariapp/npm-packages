@@ -2,13 +2,13 @@
 
 This package provides a seamless integration of the core `@volontariapp/bridge` database connection providers into your NestJS applications.
 
-By using `@volontariapp/bridge-nest`, your NestJS projects will natively support `onModuleInit` and `onModuleDestroy` lifecycle hooks. This automatically handles your database connections upon start-up, and gracefully tears them down on application exit. In case of issues, it uniformly propagates exceptions modeled by your custom error suite `BRIDGE_CONNECTION_FAILED`, etc.
+Each `Nest*Provider` extends the matching `@volontariapp/bridge` provider and implements `onModuleInit` (connect) and `onModuleDestroy` (disconnect).
 
 ## Features
-- **PostgresBridgeModule**: Easy drop-in registration for Postgres connections via TypeORM.
-- **Neo4jBridgeModule**: Global module to register a `neo4j-driver` provider.
-- **RedisBridgeModule**: Global module for `ioredis` caches or stores.
-- Custom Providers that can be injected wherever necessary, wrapped correctly inside Nest's context layer.
+- **PostgresBridgeModule**: registers `NestPostgresProvider` (TypeORM `DataSource`).
+- **Neo4jBridgeModule**: registers `NestNeo4jProvider` (`neo4j-driver`), also under the `NEST_NEO4J_PROVIDER` token.
+- **RedisBridgeModule**: registers `NestRedisProvider` (`ioredis`).
+- Also exported: the `NEST_POSTGRES_PROVIDER`, `NEST_NEO4J_PROVIDER` and `NEST_REDIS_PROVIDER` constants and the `IBridgeConfig` interface.
 
 ## Installation
 
@@ -18,7 +18,7 @@ yarn add @volontariapp/bridge-nest @volontariapp/bridge @volontariapp/errors @vo
 
 ## Basic Usage
 
-The modules are exported globally by leveraging `@Global()`. When you register one, the provider instantly becomes available to any feature modules in your application without needing to specifically import it into every `module.ts`.
+`register()` returns a dynamic module with `global: true`. When you register one, the provider instantly becomes available to any feature modules in your application without needing to specifically import it into every `module.ts`.
 
 ### 1. Register Modules in Your App
 
@@ -45,6 +45,7 @@ import {
     RedisBridgeModule.register({
       host: 'localhost',
       port: 6379,
+      password: 'password',
     }),
     Neo4jBridgeModule.register({
       url: 'neo4j://localhost:7687',
@@ -90,4 +91,4 @@ export class UserService {
 ```
 
 ## Error Handling
-Internally, these decorators and lifecycles intercept internal provider failures safely and transform them using the monorepo's shared `BRIDGE_CONNECTION_FAILED` and `BRIDGE_DISCONNECTION_FAILED` utilities. This ensures any database configuration blunders are communicated explicitly as a `500 InternalServerError`.
+A connection failure in `onModuleInit` is logged and does not stop the application: the provider stays disconnected, and `getDriver()` then throws an `InternalServerError`. A failure in `onModuleDestroy` is rethrown as `BRIDGE_DISCONNECTION_FAILED` (`InternalServerError`, code `BRIDGE_DISCONNECTION_ERROR`) from `@volontariapp/errors-nest`.

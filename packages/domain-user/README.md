@@ -1,72 +1,56 @@
 # @volontariapp/domain-user
 
-## Overview & Domain Driven Design (DDD)
+Domain package for **users**, **authentication** and **badges**. It holds the entities, TypeORM
+models, Postgres repositories, domain services, value objects and the SQL trigger of the `ms-user`
+database, plus a NestJS module that wires them.
 
-Le package `domain-user` représente le **Cœur du Métier** (Core Domain) pour l'identité, le profil et l'état des **Utilisateurs**.
-Totalement découplé de l'infrastructure d'authentification (ex: Firebase, OAuth) ou de la base de données (PostgreSQL), il définit ce qu'est un Utilisateur valide au sein de Volontariapp.
+It is consumed by `ms-user` and by the runners of the user domain.
 
-Il est utilisé (DRY) par :
-- `ms-user`
-- Les Workers de modération ou de désactivation de comptes
-- Les autres services nécessitant de valider des statuts utilisateurs
+## What it exports
 
-## Architecture du Domaine
+All exports come from the root entry point (`src/index.ts`).
 
-```mermaid
-graph TD
-    subgraph "Domain Layer (Core)"
-        US[UserDomainService]
-        UE[UserEntity]
-        EM[EmailValueObject]
-        PH[PhoneValueObject]
-        
-        US -->|Valide via| UE
-        UE -->|Propriété structurée| EM
-        UE -->|Propriété structurée| PH
-    end
-    
-    subgraph "Infrastructure Layer"
-        PG[PostgresUserRepository]
-        RPC[UserGrpcController]
-        
-        RPC -->|Appelle| US
-        US -->|Persiste (Interface)| PG
-    end
-```
+| Area | Exports |
+| :--- | :--- |
+| NestJS module | `DomainUserModule.register(options)` and `DomainUserModule.registerAsync({ useFactory, inject })`, options `DomainUserModuleOptions` (`emailEncryptionSecret`, `auth`) |
+| Entities | `UserEntity`, `BadgeEntity`, enum `UserStatus` (`ACTIVE`, `PENDING_DELETION`) |
+| TypeORM models | `UserModel`, `BadgeModel`, `UserBadgeModel`, `BadgeProgressModel`, `BadgeProgressEventModel`, `BadgeProgressDedupModel`, `BadgePointCreditModel`, `ImpactScoreCreditModel`, `registerUserMappings` |
+| Repositories | interfaces `IUserRepository`, `IBadgeRepository`; implementations `PostgresUserRepository`, `PostgresBadgeRepository` |
+| Services | `AuthService`, `UserService`, `BadgeService` |
+| Value objects | `UserId`, `UserEmail`, `UserRna`, `BadgeId`, `BadgeSlug`, `ImpactScore`, and input/output types (`SignUpInput`, `LoginInput`, `AuthTokens`, `UpdateUserInput`...) |
+| SQL trigger | `USERS_TRIGGER` (emits `user.created` into `event_queue`) |
+| Constants | `EMAIL_ENCRYPTION_SECRET` (injection token), `MAX_USER_IDS_PER_LOOKUP` |
 
-## Structure des Dossiers
+Unlike `domain-post` and `domain-event`, the root entry point does not call
+`registerUserMappings()`: the consumer calls it.
+
+`USERS_TRIGGER` is applied by the `ms-user` migrations. Other user events are written by
+`PostgresUserRepository` into `event_queue` with `EventQueueEntity.createEvent`.
+
+## Project structure
 
 ```text
 src/
-├── entities/           # UserEntity, UserProfileEntity
-├── value-objects/      # Email, PhoneNumber, Username (règles de regex/longueur)
-├── services/           # UserRegistrationService, AccountSuspensionService
-├── repositories/       # IUserProfileRepository
-└── test/               # Factories de test (ex: buildUserEntity)
+├── constants.ts
+├── domain-user.module.ts
+├── interfaces/         # module options
+├── entities/           # UserEntity, BadgeEntity, UserStatus
+├── models/             # TypeORM models and mappers
+├── repositories/       # interfaces/ and Postgres implementations
+├── services/           # AuthService, UserService, BadgeService
+├── value-objects/      # auth, user and badge value objects
+├── database/triggers/  # users.trigger.sql
+└── test/               # factories, mocks, integration setup and migrations
 ```
 
-## Exemples d'Implémentation
+## Scripts
 
-### Value Object d'Email strict
-
-```typescript
-// value-objects/email.value-object.ts
-export class Email {
-  private readonly address: string;
-
-  constructor(address: string) {
-    if (!this.isValidEmail(address)) {
-      throw new DomainError('INVALID_EMAIL', `The email ${address} is not valid.`);
-    }
-    this.address = address.toLowerCase();
-  }
-
-  public getValue(): string {
-    return this.address;
-  }
-
-  private isValidEmail(email: string): boolean {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
-  }
-}
+```bash
+yarn build             # compile to dist/
+yarn test              # unit tests
+yarn test:integration  # integration tests against a real PostgreSQL
+yarn migration:run     # run the test migrations (src/test/data-source.ts)
 ```
+
+The test migrations in `src/test/migrations/` are copies of the `ms-user` migrations. Keep them in
+sync when the schema changes.
