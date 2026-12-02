@@ -328,6 +328,40 @@ describe('JobOutbox PostProcessors Integration', () => {
       expect(job_fetch?.status).toBe(OutboxStatus.FAILED);
     });
 
+    it('should mark a COMPLETED job as FAILED on a trigger `<domain>:job:outbox:failure` event', async () => {
+      const jobId = randomUUID();
+      const repository = testDataSource.getRepository(JobsOutboxModel);
+      await repository.save(
+        repository.create({
+          id: jobId,
+          type: 'test-job',
+          emitter: 'ms-ranking',
+          target: 'test-target',
+          status: OutboxStatus.COMPLETED,
+          emitterId: randomUUID(),
+          traceId: randomUUID(),
+          attempts: 0,
+          payload: { action: 'test', data: {} },
+          scheduledAt: new Date(),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }),
+      );
+
+      const eventPayload = makeTestJobOutboxEvent(jobId, 'ranking:job:outbox:failure');
+      await pushTestEventToStream(redis, 'stream:test', '123-trigger-failure', eventPayload);
+
+      await failedProcessor.start();
+
+      await waitFor(async () => {
+        const job = await repository.findOneBy({ id: jobId });
+        return job?.status === OutboxStatus.FAILED;
+      }, 3000);
+
+      const job_fetch = await repository.findOneBy({ id: jobId });
+      expect(job_fetch?.status).toBe(OutboxStatus.FAILED);
+    });
+
     it('should log an error if the job does not exist', async () => {
       const jobId = randomUUID();
       const loggerSpy = jest.spyOn(failedProcessor.getLogger(), 'error');

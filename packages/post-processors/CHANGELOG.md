@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.7.4
+
+### Patch Changes
+
+- JobOutboxFailedPostProcessor accepts the `<domain>:job:outbox:failure` events emitted by the job_audit trigger, and marks the job FAILED when the dispatcher already set it COMPLETED.
+
 ## 3.7.3
 
 ### Patch Changes
