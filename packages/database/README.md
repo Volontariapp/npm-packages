@@ -1,69 +1,43 @@
 # @volontariapp/database
 
-## Overview
-Le package `database` centralise toute la configuration, les adaptateurs et les utilitaires liés à la persistance relationnelle de données.
-L'infrastructure globale de Volontariapp reposant sur **TypeORM** (et PostgreSQL en production), ce package évite la duplication des configurations de pooling, de logging SQL, et des helpers de migration dans chaque microservice.
+TypeORM building blocks shared by the domain packages and runners: the generic repository and
+mapper, and the transactional outbox engine (`jobs_outbox`, `event_queue`), job audit and saga
+gather state.
 
-## Architecture d'Accès aux Données
+## Exports
 
-```mermaid
-classDiagram
-    direction TB
-    
-    class Microservice {
-        +Repository()
-    }
-    
-    class DatabasePackage {
-        <<@volontariapp/database>>
-        +TypeOrmFactory
-        +TransactionManager
-        +BaseEntity
-    }
-    
-    class Driver {
-        <<TypeORM>>
-        Connection Pool
-    }
-    
-    class PG {
-        <<PostgreSQL>>
-    }
+| Area | Main exports |
+| :--- | :--- |
+| Core | `BaseRepository<TModel, TEntity, TId>` (find, pagination, create, update, upsert, soft delete...), `BaseModel`, `BaseEntity`, `MapperService` and its singleton `databaseMapper`, `DEFAULT_PAGE_LIMIT`, `MAX_PAGE_LIMIT`, `PaginationOptions`, `PaginatedResult` |
+| Outbox tables | `JobsOutboxModel` (`jobs_outbox`), `EventQueueModel` (`event_queue`), entities `JobsOutboxEntity.createJob(...)` and `EventQueueEntity.createEvent(...)` / `createFollowUp(...)`, `OutboxStatus`, `EventStatus` |
+| Outbox engine | `OutboxWriter`, `OutboxConsumer`, `OutboxDispatcher`, `OutboxPusher`, `OutboxRunner`, `OutboxPurger`, `OutboxReaper`, `OutboxRequeuer` |
+| Workers | `JobAuditModel` (`job_audit`), `JobAuditStatus` |
+| Gather | `GatherStateModel` (`gather_state`), `GatherStateEntity`, `GatherStateMetadata` |
+| Tracing | `captureTraceparent`, `continueTraceparent`, `normalizeTraceparent` |
+| TypeORM re-exports | types `Repository`, `ObjectLiteral`, `FindOptionsWhere`, `EntityManager`, `DataSource`; values `ILike`, `Like`, `In` |
 
-    Microservice --> DatabasePackage : Importe la configuration
-    DatabasePackage --> Driver : Standardise les options (SSL, Pool)
-    Driver --> PG : Exécute requêtes TCP
-```
+Subpath `@volontariapp/database/testing` exposes test utilities.
 
-## Key Features
-- **Factories TypeORM Standardisées** : Configurations communes prêtes à l'emploi (logging unifié, SSL configs, Pool size dynamique).
-- **Utilitaires de Transaction** : Helpers pour propager le contexte transactionnel (EntityManager) de manière propre.
-- **Entities de Base** : Classes abstraites contenant les champs génériques (ex: `createdAt`, `updatedAt`, `id`).
+## Writing an outbox row
 
-## Exemple d'Utilisation
-
-### Utilisation de la Configuration Commune
-
-Au lieu de recoder les spécificités de connexion PostgreSQL dans chaque microservice, on utilise la Factory partagée :
+Services create outbox rows inside the same transaction as the business write, so the job or event
+is published if and only if the write commits. The outbox runners then push the rows to BullMQ
+(jobs) or Redis Streams (events).
 
 ```typescript
-import { createTypeOrmOptions } from '@volontariapp/database';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { EventQueueEntity, JobsOutboxEntity } from '@volontariapp/database';
 
-@Module({
-  imports: [
-    TypeOrmModule.forRootAsync({
-      useFactory: (configService: ConfigService) => {
-        // Applique les standards de Volontariapp (SSL, Pool, Naming Strategy)
-        return createTypeOrmOptions({
-          url: configService.get('DATABASE_URL'),
-          entities: [__dirname + '/**/*.entity{.ts,.js}'],
-          migrationsRun: true, // Auto-migration au boot
-        });
-      },
-      inject: [ConfigService],
-    }),
-  ],
-})
-export class AppModule {}
+const event = EventQueueEntity.createEvent({ type, emitter, emitterId, payload /* ... */ });
+const job = JobsOutboxEntity.createJob({ type, emitter, emitterId, target, payload /* ... */ });
+// save both with the same EntityManager as the business entity
 ```
+
+## Requeue CLI
+
+The package ships the `volontariapp-outbox-requeue` binary to put outbox rows back in the queue:
+
+```bash
+volontariapp-outbox-requeue --table <table> --type <type[,type]> --created-before <ISO date> [options]
+```
+
+Invalid or missing arguments print the full usage.

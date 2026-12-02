@@ -1,26 +1,24 @@
 # @volontariapp/validation-nest
 
-Une librairie de validation ultra-performante pour NestJS, spécialement conçue pour gérer les nuances de la communication gRPC et des Protocol Buffers.
+NestJS validation pipe for gRPC microservices, built to handle how Protocol Buffers data reaches the controllers.
 
-## Pourquoi cette librairie ?
+## Why
 
-Lors de l'utilisation de NestJS avec gRPC (via `google.protobuf`), plusieurs défis de sérialisation apparaissent que les pipes de validation standards ne gèrent pas nativement :
+With NestJS over gRPC, the standard `ValidationPipe` trips on three serialization details:
 
-1.  **Complexité Int64** : Les grands entiers (comme les Timestamps) sont souvent sérialisés sous forme de `string` pour éviter la perte de précision en JavaScript, mais vos DTOs s'attendent peut-être à des `number`.
-2.  **Valeurs par défaut Proto3** : Proto3 initialise les chaînes de caractères manquantes par `""`. Cela provoque l'échec des validateurs `@IsOptional()` ou `@IsUUID()` car le champ est techniquement "présent" mais vide.
-3.  **Incohérence des Enums** : gRPC envoie souvent les valeurs enum sous forme de chaînes de caractères (ex: `"EVENT_TYPE_SOCIAL"`) tandis que les énumérations TypeScript et la logique s'attendent à l'index numérique (ex: `1`).
+1. **Int64**: large integers such as timestamp `seconds` arrive as `string` to avoid losing precision in JavaScript, while DTOs expect `number`.
+2. **Proto3 defaults**: a missing string arrives as `""`, so `@IsOptional()` or `@IsUUID()` fail because the field is technically present but empty.
+3. **Enums**: a value can arrive as its string key (for example `"EVENT_TYPE_SOCIAL"`) while TypeScript enums and the domain expect the numeric value.
 
-## Implémentation
+## How it works
 
-Le `GrpcValidationPipe` étend le `ValidationPipe` standard de NestJS et ajoute une étape de pré-traitement pour normaliser les données avant validation.
+`GrpcValidationPipe` extends the NestJS `ValidationPipe` and normalizes the payload, recursively, before validation:
 
-### Fonctionnalités Clés
+- `""` becomes `undefined`, so `@IsOptional()` works.
+- `seconds` and `nanos` fields given as numeric strings become numbers.
+- For each property listed in `enumMaps`, a non-numeric string is replaced by the matching numeric enum value.
 
-- **Casting automatique Int64/Timestamp** : Convertit automatiquement les champs `seconds` et `nanos` de `string` vers `number`.
-- **Normalisation des chaînes vides** : Convertit automatiquement `""` en `undefined`, permettant à `@IsOptional()` de fonctionner correctement.
-- **Mapping générique des Enums** : Mappe les clés d'énumérations en chaînes de caractères vers leurs valeurs numériques correspondantes via une carte (map) configurable.
-- **Typage Strict** : Construit avec un support TypeScript strict, garantissant qu'aucune précision n'est perdue et que les types sont respectés.
-- **Micro-Logger** : Journalisation de débogage intégrée pour tracer les données entrantes et le résultat traité avant que la validation n'atteigne vos contrôleurs.
+Defaults passed to `ValidationPipe`: `transform: true`, `whitelist: true`, `transformOptions.enableImplicitConversion: true`. Any option you pass overrides them. When validation fails, the DTO name and the error are logged with the NestJS `Logger` (context `GrpcValidation`) and the error is rethrown.
 
 ## Installation
 
@@ -28,11 +26,12 @@ Le `GrpcValidationPipe` étend le `ValidationPipe` standard de NestJS et ajoute 
 yarn add @volontariapp/validation-nest
 ```
 
-## Utilisation
+## Usage
 
-Enregistrez le pipe dans votre `AppModule` ou de manière globale. Utilisez `useFactory` pour fournir vos mappages d'énumérations spécifiques.
+Register the pipe globally and provide your enum maps through a factory:
 
 ```typescript
+import { Module } from '@nestjs/common';
 import { APP_PIPE } from '@nestjs/core';
 import { GrpcValidationPipe } from '@volontariapp/validation-nest';
 import { EventType, EventState } from '@volontariapp/contracts-nest';
@@ -56,6 +55,6 @@ export class AppModule {}
 
 ## Options
 
-`GrpcValidationPipe` accepte toutes les options standards du `ValidationPipeOptions` (NestJS) plus :
+`GrpcValidationOptions` extends NestJS `ValidationPipeOptions` with:
 
-- `enumMaps` : Un objet clé-valeur où la clé est le nom de la propriété dans votre DTO et la valeur est l'objet Enum TypeScript.
+- `enumMaps`: an object whose keys are DTO property names and whose values are the TypeScript enum objects to map against.

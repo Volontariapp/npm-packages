@@ -1,51 +1,41 @@
 # @volontariapp/health-check-nest
 
-Wrapper NestJS de la librairie @volontariapp/health-check.
+NestJS wrapper around [`@volontariapp/health-check`](../health-check).
 
-Objectif principal:
-- Utiliser les providers de @volontariapp/bridge-nest pour les connexions
-- Utiliser @volontariapp/health-check pour les vérifications
+- Connections come from the providers of [`@volontariapp/bridge-nest`](../bridge-nest).
+- Checks are delegated to `@volontariapp/health-check`.
 
-Le module n'instancie pas lui-même les bases de données. Il vérifie les instances injectées par bridge-nest.
+The module never creates a database connection. It checks the instances injected by bridge-nest.
 
-## Ce que fait la librairie
+## What it provides
 
-- Expose HealthModule pour brancher un endpoint health
-- Expose HealthConfig pour choisir quelles DB vérifier
-- Lit les providers Nest suivants via DI:
-  - NestPostgresProvider
-  - NestRedisProvider
-  - NestNeo4jProvider
-- Retourne un rapport compatible avec Terminus
+- `HealthModule.register(config)`: adds a `GET /health` endpoint (NestJS Terminus).
+- `HealthConfig` and `HEALTH_CONFIG`: choose which databases to check.
+- Resolves these Nest providers through dependency injection (all optional): `NestPostgresProvider`, `NestRedisProvider`, `NestNeo4jProvider`.
+- Returns a Terminus report, one entry per database keyed by its name (`postgres`, `redis`, `neo4j`).
 
 ## Installation
 
-Depuis le monorepo:
-- dépendance workspace déjà disponible
-
-Depuis un projet externe:
-- installer @volontariapp/health-check-nest
-- installer ses pairs Nest (@nestjs/common, @nestjs/core, @nestjs/terminus)
-- installer @volontariapp/bridge-nest
+Inside the monorepo the workspace dependency is already available. From another project, install `@volontariapp/health-check-nest`, `@volontariapp/bridge-nest`, and the Nest peers (`@nestjs/common`, `@nestjs/core`, `@nestjs/terminus`, `@nestjs/axios`).
 
 ## Configuration
 
 ~~~ts
 type SupportedDatabase = 'postgres' | 'redis' | 'neo4j';
 
-type HealthConfig = {
-  databases?: SupportedDatabase[];
-  failOnMissingProvider?: boolean;
-};
+interface HealthConfig {
+  databases: SupportedDatabase[];
+  failOnMissingProvider: boolean;
+}
 ~~~
 
-Comportement:
-- databases absent: vérifie postgres + redis + neo4j
-- failOnMissingProvider absent: true
-- failOnMissingProvider true: erreur si un provider demandé n'est pas injecté
-- failOnMissingProvider false: ignore les providers manquants
+Both fields are required. Behaviour, evaluated on each `GET /health` call:
 
-## Utilisation rapide (NestJS)
+- `failOnMissingProvider: true`: the check fails (`BRIDGE_NOT_INITIALIZED`) if a requested provider was not injected.
+- `failOnMissingProvider: false`: missing providers are skipped with a warning.
+- If no requested provider is available at all, the check fails in both modes.
+
+## Quick start (NestJS)
 
 ~~~ts
 import { Module } from '@nestjs/common';
@@ -70,6 +60,7 @@ import { HealthModule } from '@volontariapp/health-check-nest';
     RedisBridgeModule.register({
       host: 'localhost',
       port: 6379,
+      password: 'password',
     }),
     Neo4jBridgeModule.register({
       url: 'bolt://localhost:7687',
@@ -87,10 +78,9 @@ import { HealthModule } from '@volontariapp/health-check-nest';
 export class AppModule {}
 ~~~
 
-Endpoint exposé:
-- GET /health
+Exposed endpoint: `GET /health`.
 
-## Exemple partiel (seulement postgres)
+## Postgres only
 
 ~~~ts
 HealthModule.register({
@@ -99,7 +89,7 @@ HealthModule.register({
 });
 ~~~
 
-## Exemple tolérant (skip des providers absents)
+## Tolerant (skip missing providers)
 
 ~~~ts
 HealthModule.register({
@@ -108,20 +98,14 @@ HealthModule.register({
 });
 ~~~
 
-## Architecture recommandée
+## Recommended setup
 
-- Outbox runner Node pur:
-  - crée les connexions via @volontariapp/bridge
-  - vérifie via @volontariapp/health-check
+- Plain Node runner (for example an outbox runner): connections through `@volontariapp/bridge`, checks through `@volontariapp/health-check`.
+- NestJS microservice: connections through `@volontariapp/bridge-nest`, checks through `@volontariapp/health-check-nest` (which delegates to `@volontariapp/health-check`).
 
-- Microservice Nest:
-  - crée les connexions via @volontariapp/bridge-nest
-  - vérifie via @volontariapp/health-check-nest (qui délègue à @volontariapp/health-check)
+## Exported API
 
-## API exportée
-
-- HealthModule
-- HEALTH_CONFIG
-- HealthConfig
-- SupportedDatabase
- 
+- `HealthModule`
+- `HEALTH_CONFIG`
+- `HealthConfig`
+- `SupportedDatabase`

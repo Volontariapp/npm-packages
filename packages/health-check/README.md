@@ -1,33 +1,25 @@
 # @volontariapp/health-check
 
-Bibliothèque Node.js pure pour vérifier la santé des connexions base de données déjà instanciées.
+Plain Node.js library that checks the health of database connections that already exist.
 
-Objectif principal:
-- Bridge crée et gère la connexion
-- Health-check vérifie cette connexion
+- [`@volontariapp/bridge`](../bridge) creates and owns the connections.
+- `health-check` only checks them. It never opens a connection itself.
 
-Cette lib ne doit pas instancier de base de données.
+## What it provides
 
-## Ce que fait la librairie
-
-- Fournit un contrat standard de résultat de santé
-- Fournit un provider abstrait pour implémenter un check
-- Fournit un orchestrateur pour agréger plusieurs checks
-- Fournit des providers prêts à l'emploi branchés sur @volontariapp/bridge:
-  - PostgresBridgeHealthProvider
-  - RedisBridgeHealthProvider
-  - Neo4jBridgeHealthProvider
+- A standard health result type (`DatabaseHealthResult`, `OrchestratedHealthResult`).
+- `AbstractDatabaseHealthProvider`: base class for a check. A subclass implements `pingDb()`; `health()` turns success or failure into a result and wraps any failure in a `DatabaseHealthError`.
+- `DatabaseHealthOrchestrator`: runs several providers in parallel and aggregates their results.
+- Ready-made providers for `@volontariapp/bridge`:
+  - `PostgresBridgeHealthProvider` (`SELECT 1`)
+  - `RedisBridgeHealthProvider`
+  - `Neo4jBridgeHealthProvider`
 
 ## Installation
 
-Depuis le monorepo:
-- dépendance workspace déjà disponible
+Inside the monorepo the workspace dependency is already available. From another project, install `@volontariapp/health-check` and `@volontariapp/bridge`.
 
-Depuis un projet externe:
-- installer @volontariapp/health-check
-- installer aussi @volontariapp/bridge
-
-## Utilisation rapide (Node pur)
+## Quick start (plain Node)
 
 ~~~ts
 import {
@@ -55,6 +47,7 @@ const postgres = new PostgresProvider({
 const redis = new RedisProvider({
   host: 'localhost',
   port: 6379,
+  password: 'password',
 });
 
 const neo4j = new Neo4jProvider({
@@ -85,37 +78,34 @@ await Promise.all([
 ]);
 ~~~
 
-## Résultat attendu
+## Result
 
-Le résultat retourné par run() suit ce format:
+`run()` returns:
 
 ~~~ts
-type OrchestratedHealthResult = {
-  status: 'ok' | 'error';
+interface OrchestratedHealthResult {
+  status: 'ok' | 'error'; // 'ok' only when every check is 'up'
   checks: Array<{
     name: string;
     status: 'up' | 'down';
     message: string;
-    error?: {
-      name: string;
-      message: string;
-    };
+    error?: DatabaseHealthError; // from @volontariapp/errors, set when status is 'down'
   }>;
-};
+}
 ~~~
 
-## API exportée
+## Exported API
 
-- AbstractDatabaseHealthProvider
-- DatabaseHealthOrchestrator
-- PostgresBridgeHealthProvider
-- RedisBridgeHealthProvider
-- Neo4jBridgeHealthProvider
+- `AbstractDatabaseHealthProvider`
+- `DatabaseHealthOrchestrator`, `OrchestratedHealthResult`
+- `DatabaseHealthResult`, `DatabaseHealthStatus`
+- `PostgresBridgeHealthProvider`
+- `RedisBridgeHealthProvider`
+- `Neo4jBridgeHealthProvider`
 
-## Bonnes pratiques
+## Guidelines
 
-- Construire les connexions ailleurs (bridge, bridge-nest, bootstrap applicatif)
-- Garder health-check focalisé sur la vérification
-- Configurer host, port, credentials dans bridge, pas ici
-- Réutiliser les mêmes instances pour l'app métier et le health endpoint
- 
+- Create connections elsewhere (bridge, bridge-nest, application bootstrap).
+- Keep health-check focused on checking.
+- Configure host, port and credentials in bridge, not here.
+- Reuse the same instances for the application and for the health check.

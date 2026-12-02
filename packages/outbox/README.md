@@ -1,125 +1,105 @@
 # @volontariapp/outbox
 
-## Overview & The Transactional Outbox Pattern
+Concrete Transactional Outbox classes for the two outbox tables of Volontariapp: `jobs_outbox` (BullMQ jobs) and `event_queue` (Redis Streams events).
 
-Le package `outbox` est le pilier central de l'architecture asynchrone et événementielle de Volontariapp. 
-Il résout le **Problème de la Double Écriture (Dual Write Problem)** : comment garantir qu'une entité métier est sauvegardée en base ET qu'un message/job est bien envoyé à Redis/BullMQ sans risque d'incohérence si l'un des deux systèmes tombe ?
+## Overview
 
-La solution implémentée ici est agnostique de NestJS (Node.js pur) pour des performances optimales et une séparation claire des responsabilités.
+The outbox solves the dual write problem: a business change and the message that announces it are written to PostgreSQL in the same transaction, and a separate runner pushes the message to Redis afterwards.
 
-## Architecture et Rôles des Composants
+The generic engine (`OutboxWriter`, `OutboxConsumer`, `OutboxDispatcher`, `OutboxRunner`, `OutboxReaper`, `OutboxStatus`, the `JobsOutboxEntity` / `EventQueueEntity` models) lives in [`@volontariapp/database`](../database/README.md). This package binds it to the two tables and adds the Redis pushers. It has no NestJS dependency.
 
-L'architecture interne de l'Outbox est divisée en plusieurs responsabilités claires, du polling de la base de données jusqu'à l'envoi physique dans le Broker (Redis).
+| Export | Role |
+| :--- | :--- |
+| `JobsOutboxRepository`, `EventQueueRepository` | TypeORM repositories for `jobs_outbox` and `event_queue` (built from a `DataSource` or a TypeORM `Repository`) |
+| `JobsOutboxWriter`, `EventQueueWriter` | `OutboxWriter` bound to each table: `create`, `createMany`, `update`, `delete`; rejects rows with an invalid or future `createdAt` |
+| `JobsOutboxConsumer`, `EventQueueConsumer` | `OutboxConsumer` bound to each table: claims a batch of `PENDING` rows and pushes them one by one |
+| `JobsOutboxDispatcher`, `EventQueueDispatcher` | Status transitions: `PENDING` to `PROCESSING` to `COMPLETED` or `FAILED` |
+| `JobsOutboxPusher` | Adds each job to the BullMQ queue named by the row `target` (`jobId` = row id, 3 attempts with exponential backoff by default, overridden by `getJobDeliveryOptions` from `@volontariapp/messaging`, delay from `scheduledAt`) |
+| `EventQueuePusher` | `XADD` of each event to the stream of every service in `targetServices` (`getEventStreamName`, `MAXLEN ~ 10000`), in one Redis pipeline |
 
-```mermaid
-classDiagram
-    direction TB
-    
-    class Writer {
-        <<Interface Microservice>>
-        +write(payload, entityManager)
-    }
-    
-    class Consumer {
-        <<Polling Daemon>>
-        +pollPendingRows()
-    }
-    
-    class Dispatcher {
-        <<Router & Orchestrator>>
-        +dispatch(rows)
-    }
-    
-    class Pusher {
-        <<Infrastructure Adapter>>
-        +pushToBroker(message)
-    }
-    
-    class DB {
-        <<PostgreSQL>>
-        jobs_outbox
-        event_outbox
-    }
-    
-    class Redis {
-        <<Message Broker>>
-        BullMQ
-        Redis Streams
-    }
+Both pushers propagate the W3C `traceparent` stored on the row.
 
-    Writer --> DB : Insère dans la même transaction que le métier
-    Consumer --> DB : SELECT WHERE status = 'Pending'
-    Consumer --> Dispatcher : Envoie les lignes récupérées
-    Dispatcher --> Pusher : Aiguille selon le type (Job vs Event)
-    Pusher --> Redis : Publie physiquement
-    Dispatcher --> DB : UPDATE status = 'Done'
-```
-
-### Détail des Composants
-- **Writers** : Utilisés par les microservices (ex: `ms-event`) pour insérer une intention d'action asynchrone (Job ou Domain Event) dans la même transaction SQL que l'action métier.
-- **Consumers** : Boucles infinies tournant en tâche de fond (ou dans un Cron Kubernetes) qui lisent les tables d'outbox à la recherche de lignes `Pending`.
-- **Dispatchers** : Reçoivent les lignes du Consumer. Ils orchestrent la logique de retry et décident à quel Pusher déléguer (ex: un Job va dans BullMQ, un Domain Event va dans un Redis Stream). Une fois poussé avec succès, le Dispatcher marque la ligne comme `Done` en SQL.
-- **Pushers** : Adaptateurs de bas niveau responsables de la connexion réseau avec Redis/Kafka pour l'envoi du binaire/JSON.
-
-## Flux d'Exécution (Séquence)
+## Flow
 
 ```mermaid
 sequenceDiagram
-    participant API as Microservice (ex: ms-event)
-    participant DB as PostgreSQL (Transaction)
-    participant Consumer as Outbox Consumer
-    participant Dispatcher as Outbox Dispatcher
-    participant Pusher as Redis Pusher
-    
-    API->>DB: BEGIN Transaction
-    API->>DB: INSERT INTO event (logique métier)
-    API->>DB: INSERT INTO jobs_outbox (status = 'Pending')
-    API->>DB: COMMIT Transaction
-    
-    loop Polling (Background)
-        Consumer->>DB: SELECT * FROM jobs_outbox WHERE status = 'Pending' LIMIT 10
-        Consumer->>Dispatcher: dispatch(rows)
-        Dispatcher->>DB: UPDATE jobs_outbox SET status = 'Processing'
-        Dispatcher->>Pusher: pushToBroker(payload)
-        Pusher-->>Dispatcher: Ack (Poussé avec succès)
-        Dispatcher->>DB: UPDATE jobs_outbox SET status = 'Done'
+    participant MS as Microservice (e.g. ms-event)
+    participant DB as PostgreSQL
+    participant Runner as Outbox runner (outbox-runners)
+    participant Redis as Redis (BullMQ / Streams)
+
+    MS->>DB: BEGIN
+    MS->>DB: business write
+    MS->>DB: INSERT jobs_outbox / event_queue (status PENDING)
+    MS->>DB: COMMIT
+    loop every batch interval
+        Runner->>DB: UPDATE ... SET status = PROCESSING (FOR UPDATE SKIP LOCKED, oldest first)
+        Runner->>Redis: queue.add / XADD
+        Runner->>DB: status = COMPLETED (or FAILED with lastError)
     end
 ```
 
-## Structure des Dossiers
+`FAILED` rows and rows stuck in `PROCESSING` are put back to `PENDING` by the `OutboxReaper` of `@volontariapp/database`.
+
+## Usage
+
+### Writing a job from a microservice
+
+Services build the row with the static factory of the entity and store it with the repository (`ms-event`, `src/modules/event/controllers/commands/base.command.controller.ts`):
+
+```typescript
+import { JobsOutboxEntity, JobsOutboxModel } from '@volontariapp/database';
+import { JobsOutboxRepository } from '@volontariapp/outbox';
+
+const repo = new JobsOutboxRepository(dataSource.getRepository(JobsOutboxModel));
+const job = JobsOutboxEntity.createJob({
+  type: jobType,
+  emitter: 'ms-event',
+  emitterId: userId,
+  target: EventsQueue.FALLBACK_EVENTS,
+  payload,
+});
+await repo.create(job);
+```
+
+Events are written the same way with `EventQueueEntity.createEvent({ type, emitter, emitterId, payload, targetServices })`, usually inside the repository transaction of the domain package.
+
+### Pushing rows (runner side)
+
+```typescript
+import { OutboxRunner } from '@volontariapp/database';
+import { EventQueueDispatcher, EventQueuePusher, EventQueueRepository } from '@volontariapp/outbox';
+
+const repo = new EventQueueRepository(dataSource);
+const runner = new OutboxRunner(
+  repo,
+  config, // OutboxRunnerConfig from @volontariapp/config
+  new EventQueueDispatcher(logger, repo),
+  new EventQueuePusher(logger, redis),
+);
+runner.start();
+```
+
+## Project structure
 
 ```text
 src/
-├── writers/          # Classes utilisées par les MS pour écrire dans la DB Outbox
-├── consumers/        # Boucles de polling récupérant les lignes de DB 'Pending'
-├── dispatchers/      # Logique de routage vers BullMQ ou Redis Stream
-├── pushers/          # Classes poussant physiquement vers Redis
-└── repositories/     # Accès direct aux tables `jobs_outbox` / `event_outbox`
+├── writers/       # JobsOutboxWriter, EventQueueWriter
+├── consumers/     # JobsOutboxConsumer, EventQueueConsumer
+├── dispatchers/   # JobsOutboxDispatcher, EventQueueDispatcher
+├── pushers/       # JobsOutboxPusher (BullMQ), EventQueuePusher (Redis Streams)
+├── repositories/  # JobsOutboxRepository, EventQueueRepository
+└── test/          # unit and integration tests, see src/test/README.md
 ```
 
-## Exemple d'Implémentation
+## Scripts
 
-### Écriture Transactionnelle depuis un Microservice
-
-Le microservice utilise le `Writer` fourni par la librairie en lui passant le gestionnaire de transaction TypeORM (EntityManager).
-
-```typescript
-import { JobsOutboxWriter } from '@volontariapp/outbox';
-
-export class EventService {
-  async createEventWithJob(payload: any, manager: EntityManager) {
-    // 1. Sauvegarde métier classique
-    const event = await manager.save(EventEntity, payload);
-    
-    // 2. Écriture du Job de façon transactionnelle
-    const writer = new JobsOutboxWriter(manager);
-    await writer.write({
-      queueName: 'event-processing',
-      jobName: 'notify-followers',
-      payload: { eventId: event.id },
-      options: { delay: 5000 }
-    });
-    // Si la transaction échoue, le job n'est pas inséré : Cohérence absolue.
-  }
-}
+```bash
+yarn build
+yarn lint
+yarn test        # integration tests need PostgreSQL and Redis, see src/test/README.md
+yarn db:up       # starts the test Redis from ci-tools/testing/docker-compose.yml
+yarn db:down
 ```
+
+See [src/test/README.md](src/test/README.md) for the integration test setup.

@@ -55,7 +55,7 @@ import { encryptAsymmetric, decryptAsymmetric, signData, verifySignature } from 
 // Encrypt data with a public key
 const encrypted = encryptAsymmetric('secret message', publicKey);
 
-// Decrypt data with a private key (can include passphrase)
+// Decrypt data with a private key (or a `PrivateKeyObject` with `key` and `passphrase`)
 const decrypted = decryptAsymmetric(encrypted, { key: privateKey, passphrase: '...' });
 
 // Sign data
@@ -89,7 +89,7 @@ const match = safeCompare(userInput, token); // Timing-safe comparison
 
 ## Error Handling
 
-All functions in this library throw instances of `InternalServerError` or `BadRequestError` from `@volontariapp/errors`. These errors include specific codes like `ENCRYPTION_ERROR`, `SIGN_ERROR`, etc., to allow for programmatic handling.
+Functions throw `InternalServerError` (or `BadRequestError`) from `@volontariapp/errors`, with a `code` such as `ENCRYPTION_ERROR`, `DECRYPTION_ERROR`, `SIGN_ERROR` or `HASH_ERROR`.
 
 ```typescript
 try {
@@ -103,4 +103,4 @@ try {
 
 ## License
 
-UNLICENSED
+MIT

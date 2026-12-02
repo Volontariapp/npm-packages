@@ -1,62 +1,70 @@
 # @volontariapp/config
 
-## Overview
-Le package `config` est responsable du chargement, du typage fort et de la validation centralisée de la configuration logicielle.
-Totalement agnostique (pur Node.js), il garantit que n'importe quelle brique de Volontariapp (Microservice NestJS, Worker isolé, Consumer Outbox) puisse valider ses variables d'environnement de manière sécurisée (Fail Fast) avant le démarrage de l'application.
+Typed configuration loading and validation for every Volontariapp service and runner. The process
+fails fast at startup when the configuration is invalid.
 
-## Cinématique de Validation
+## How `loadConfig` works
+
+`loadConfig(dirPath, Schema)` reads JSON files from `dirPath` and deep merges them, later sources
+winning:
+
+1. `{ nodeEnv }` from `NODE_ENV` (default `development`, lowercased)
+2. `default.config.json`
+3. `<nodeEnv>.config.json` (for example `production.config.json`)
+4. `custom-env-vars.json`: same shape as the config, each leaf is the name of an environment
+   variable whose value is injected (unset variables are skipped)
+
+The result is converted with `class-transformer` (implicit conversion) and validated with
+`class-validator`. Any validation error throws `Invalid config: ...`. Missing files are treated as
+empty. An environment variable is only read if `custom-env-vars.json` maps it.
 
 ```mermaid
 graph TD
-    ENV[.env ou OS Variables] --> L(Loader Service)
-    L --> V[Class Validator (DTOs)]
-    
-    V -->|Erreur de Validation| F[Crash / Fail Fast]
-    V -->|Succès| O[Objet de Configuration Typé]
-    
-    O --> MS(Microservice NestJS)
-    O --> WK(Worker Isolé)
+    D[default.config.json] --> M[deep merge]
+    E[NODE_ENV.config.json] --> M
+    C[custom-env-vars.json + process.env] --> M
+    M --> V[class-validator]
+    V -->|errors| F[throw, startup fails]
+    V -->|ok| O[typed config instance]
 ```
 
-## Key Features
-- **Typage Fort** : Les variables d'environnement sont castées et validées (ex: Port en `number`, URL en format valide) via `class-validator`.
-- **Fail Fast** : Si une variable d'environnement critique manque, le système crashe au démarrage plutôt qu'au moment de son utilisation, évitant des bugs de production silencieux.
-- **Portabilité** : Utilisable nativement, sans dépendance d'injection de framework.
+## Exports
 
-## Exemple d'Utilisation
+- `loadConfig(dirPath, schema)`
+- Base classes: `BaseConfig` (`nodeEnv`, `port`, `logger`), `BackendConfig`, `FrontendConfig`,
+  `LoggerConfig`, `MSURLsConfig`
+- Databases: `BaseDbConfig`, `DBConfig`, `PostgresConfig`, `Neo4jConfig`, `RedisConfig`, and the
+  interfaces `IPostgresConfig`, `INeo4jConfig`, `IRedisConfig`
+- Auth: `MsAuthConfig`, `AuthGeneratorConfig`, `GatewayAuthConfig`
+- Outbox runners: `OutboxRunnerConfig`, `OutboxPurgeConfig`, `OutboxReapConfig`
+- Enums: `NodeEnv`, `LoggerFormat`
+- Logger: `configureLogger`, `parseLogLevel`, `LOG_LEVELS`, `FALLBACK_LOG_LEVEL`
 
-### Définition de la Configuration
+## Usage
 
 ```typescript
-// definition.ts
-import { IsString, IsNumber, IsUrl } from 'class-validator';
+// config/app-config.ts
+import { Type } from 'class-transformer';
+import { IsDefined, ValidateNested } from 'class-validator';
+import { BaseConfig, PostgresConfig } from '@volontariapp/config';
 
-export class DatabaseConfig {
-  @IsUrl()
-  public readonly url!: string;
-
-  @IsNumber()
-  public readonly maxPoolSize: number = 10; // Default value
-}
-
-export class AppConfig {
-  @IsString()
-  public readonly environment!: string;
-  
-  // Imbrication validée
-  public readonly database!: DatabaseConfig;
+export class AppConfig extends BaseConfig {
+  @ValidateNested()
+  @Type(() => PostgresConfig)
+  @IsDefined()
+  postgres!: PostgresConfig;
 }
 ```
 
-### Chargement au Démarrage (Bootstrap)
+```json
+// config/custom-env-vars.json
+{ "postgres": { "password": "POSTGRES_PASSWORD" } }
+```
 
 ```typescript
 // main.ts
 import { loadConfig } from '@volontariapp/config';
-import { AppConfig } from './definition';
+import { AppConfig } from './config/app-config.js';
 
-// Va lire process.env, hydrater la classe et la valider
-const config = loadConfig(AppConfig);
-
-console.log(config.database.url); // Typé correctement, garanti d'être une URL valide
+const config = loadConfig(`${process.cwd()}/config`, AppConfig);
 ```

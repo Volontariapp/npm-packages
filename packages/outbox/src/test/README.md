@@ -1,100 +1,102 @@
-# Testing Outbox
+# Testing the outbox
 
-This document explains how to set up and run integration tests for the Outbox system.
+How to set up and run the integration tests of `@volontariapp/outbox`.
 
 ## Overview
 
-The Outbox system uses a "Runner" that polls the database for pending events/jobs and pushes them to a "Pusher" (Redis for events, BullMQ for jobs).
+In production an `OutboxRunner` (from `@volontariapp/database`) polls the outbox tables for `PENDING` rows and hands them to a pusher (Redis Streams for events, BullMQ for jobs).
 
-For integration tests, we use **Harnesses** that encapsulate the Runner, Pusher, and Dispatcher to simplify setup.
+The integration tests wrap the runner, the dispatcher and the pusher in **harnesses** (`src/test/utils/helpers/shared/outbox-runner.helper.ts`) to keep the setup short.
 
 ## Prerequisites
 
-Integration tests require a running PostgreSQL and Redis instance. You can start them using:
+The tests need, on the local machine:
+
+- PostgreSQL on `127.0.0.1:5433`, user `testuser`, password `testpassword`, database `volontariapp_test` (`src/test/data-source.ts`). The schema is dropped and synchronized on each run.
+- Redis on `127.0.0.1:6379` with password `password` (`src/test/redis-config.ts`).
+
+`src/test/global-setup.ts` waits for both (up to 20 attempts) and fails with "Test database or Redis is not reachable" otherwise.
+
+`yarn db:up` starts **only Redis**, from `ci-tools/testing/docker-compose.yml`. Provide the PostgreSQL instance yourself.
 
 ```bash
 yarn db:up
+yarn test
 ```
 
-## Setup in a Test File
+## Setup in a test file
 
-To create an integration test, you need to initialize the database and the Redis client, then instantiate the appropriate Harness.
-
-### 1. Database & Redis Setup
+### 1. Database and Redis
 
 ```typescript
 import { Redis } from 'ioredis';
-import { testDataSource, initializeTestDb, closeTestDb } from './data-source.js';
-import { testRedisOptions } from './redis-config.js';
+import { testDataSource, initializeTestDb, closeTestDb } from '../../data-source.js';
+import { clearTestRedis, testRedisOptions } from '../../redis-config.js';
 
 let redis: Redis;
 
 beforeAll(async () => {
   await initializeTestDb();
-  redis = new Redis(testRedisOptions);
+  redis = new Redis({ ...testRedisOptions, lazyConnect: true });
+  await redis.connect();
 });
 
 afterAll(async () => {
   await redis.quit();
   await closeTestDb();
 });
+
+beforeEach(async () => {
+  await clearTestRedis();
+});
 ```
 
-### 2. Using the Event Harness
+### 2. Event harness
 
-The `EventOutboxRunnerHarness` handles the flow for `EventQueue`.
+`EventOutboxRunnerHarness` drives the `event_queue` flow.
 
 ```typescript
-import { EventOutboxRunnerHarness, waitForStatus } from './utils/helpers/shared/index.js';
-import { TestEventQueueRepository } from './utils/repositories/index.js';
-import { OutboxStatus } from '@volontariapp/database';
+import { EventQueueModel, OutboxStatus } from '@volontariapp/database';
+import {
+  EventOutboxRunnerHarness,
+  waitForStatus,
+} from '../../utils/helpers/shared/outbox-runner.helper.js';
+import { TestEventQueueRepository } from '../../utils/repositories/event-queue-test.repository.js';
 
-// In your test:
-const repo = new TestEventQueueRepository(testDataSource.getRepository(EventQueueModel));
-const harness = new EventOutboxRunnerHarness(repo, redis);
+const modelRepo = testDataSource.getRepository(EventQueueModel);
+const harness = new EventOutboxRunnerHarness(new TestEventQueueRepository(modelRepo), redis);
 
-// 1. Create a pending event
-const event = makeOutboxEvent(...);
-await repo.create(event);
-
-// 2. Run a cycle (manual processing)
+// 1. Insert a PENDING row with modelRepo.save(...)
+// 2. Process it
 await harness.runCycle();
-
-// 3. Verify status
-await waitForStatus(repo.target, [event.id], OutboxStatus.COMPLETED);
+// 3. Check the status
+await waitForStatus(modelRepo, [eventId], OutboxStatus.COMPLETED);
 ```
 
-### 3. Using the Job Harness
+### 3. Job harness
 
-The `JobOutboxRunnerHarness` handles the flow for `JobsOutbox` (BullMQ).
+`JobOutboxRunnerHarness` drives the `jobs_outbox` flow (BullMQ).
 
 ```typescript
-import { JobOutboxRunnerHarness, waitForStatus } from './utils/helpers/shared/index.js';
-import { TestJobsOutboxRepository } from './utils/repositories/index.js';
+import { JobsOutboxModel, OutboxStatus } from '@volontariapp/database';
+import {
+  JobOutboxRunnerHarness,
+  waitForStatus,
+} from '../../utils/helpers/shared/outbox-runner.helper.js';
+import { TestJobsOutboxRepository } from '../../utils/repositories/jobs-outbox-test.repository.js';
 
-// In your test:
-const repo = new TestJobsOutboxRepository(testDataSource.getRepository(JobsOutboxModel));
-const harness = new JobOutboxRunnerHarness(repo, redis);
+const modelRepo = testDataSource.getRepository(JobsOutboxModel);
+const harness = new JobOutboxRunnerHarness(new TestJobsOutboxRepository(modelRepo), redis);
 
-// 1. Create a pending job
-const job = makeJobsOutboxJob(...);
-await repo.create(job);
-
-// 2. Run a cycle
 await harness.runCycle();
-
-// 3. Verify status
-await waitForStatus(repo.target, [job.id], OutboxStatus.COMPLETED);
+await waitForStatus(modelRepo, [jobId], OutboxStatus.COMPLETED);
+await harness.stop(); // also closes the BullMQ queues
 ```
 
-## E2E Style Testing
+`EventOutboxRunnerHarness.createWithBrokenRedis` and `JobOutboxRunnerHarness.createWithBrokenQueue` build harnesses whose Redis connection is closed, to test the `FAILED` path.
 
-If you want to test the full flow including the **Worker** (which processes the jobs from BullMQ), you should:
+## Step by step or continuous
 
-1.  Push the job using the Harness (it lands in BullMQ).
-2.  Start your Worker (e.g., a NestJS service or a standalone script).
-3.  Wait for the Worker to finish.
-4.  Check the database status (the Worker should eventually mark the job as completed if it follows the protocol, or the OutboxRunner will see it's done).
+Use `harness.runCycle()` to process one batch in a step-by-step test, and `harness.start()` then `harness.stop()` to let the runner poll in the background (see `src/test/runners/event/outbox-runner.event.int.spec.ts`).
 
-> [!TIP]
-> Use `harness.runCycle()` for manual "step-by-step" tests, and `harness.start()` for real-time background processing during the test.
+A row becomes `COMPLETED` as soon as it is pushed to Redis. Whether a worker then processes the job is outside this package: workers record their own progress in `job_audit` (`@volontariapp/workers`).

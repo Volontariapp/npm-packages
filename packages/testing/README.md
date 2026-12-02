@@ -1,6 +1,6 @@
 # @volontariapp/testing
 
-Une collection d'utilitaires de tests pour le monorepo Volontariapp.
+Jest test utilities for the Volontariapp monorepo and services.
 
 ## Installation
 
@@ -8,13 +8,11 @@ Une collection d'utilitaires de tests pour le monorepo Volontariapp.
 yarn add -D @volontariapp/testing
 ```
 
-## Fonctionnalités
+## Mocks
 
-### Mocks
+### `createMock<T>()`
 
-#### `createMock<T>()`
-
-Crée un mock basé sur des Proxy pour n'importe quelle interface ou classe. Il crée automatiquement des fonctions mockées Jest pour chaque propriété accédée.
+Proxy-based mock for any interface or class: every property accessed becomes a `jest.fn()`. Returns `jest.Mocked<T>`.
 
 ```typescript
 import { createMock } from '@volontariapp/testing';
@@ -27,9 +25,9 @@ const mock = createMock<MyService>();
 mock.doSomething.mockResolvedValue(undefined);
 ```
 
-#### `createMockLogger<T>()`
+### `createMockLogger<T>()`
 
-Crée une version mockée du logger. Vous pouvez passer une classe logger spécifique pour garantir une compatibilité totale des types.
+Mocked logger. Pass the logger class as the type parameter for full type compatibility.
 
 ```typescript
 import { createMockLogger } from '@volontariapp/testing';
@@ -40,13 +38,13 @@ logger.info('Test');
 expect(logger.info).toHaveBeenCalledWith('Test');
 ```
 
-#### `createMockEventEmitter()`
+### `createMockEventEmitter()`
 
-Crée une version mockée d'un EventEmitter.
+Mocked EventEmitter.
 
-#### `createMockRequest(overrides?)` & `createMockResponse()`
+### `createMockRequest(overrides?)` and `createMockResponse()`
 
-Utilitaires pour tester les requêtes HTTP.
+HTTP request and response doubles. The request defaults to empty `params`, `query`, `body`, `headers` and a `null` user. The response methods (`status`, `json`, `send`, `setHeader`, `end`) are chainable `jest.fn()`.
 
 ```typescript
 import { createMockRequest, createMockResponse } from '@volontariapp/testing';
@@ -58,18 +56,16 @@ myController.handle(req, res);
 expect(res.status).toHaveBeenCalledWith(200);
 ```
 
-### Utilitaires (Helpers)
+## Helpers
 
-...
+### Time
 
-#### Aides au temps (Time Helpers)
+- `sleep(ms: number)`: pauses execution.
+- `waitFor(predicate: () => boolean | Promise<boolean>, timeout = 5000, interval = 100)`: waits until the predicate returns true.
 
-- `sleep(ms: number)`: Met l'exécution en pause.
-- `waitFor(predicate: () => boolean, timeout?: number, interval?: number)`: Attend qu'une condition soit remplie.
+### Random
 
-#### Aides à l'aléatoire (Random Helpers)
-
-- `randomUuid()`: Génère un UUID v4 aléatoire.
-- `randomString(length?: number, alphabet?: string)`: Génère une chaîne aléatoire.
-- `randomInt(min: number, max: number)`: Génère un entier aléatoire.
-- `randomEmail(domain?: string)`: Génère un email aléatoire.
+- `randomUuid()`: random UUID v4.
+- `randomString(length = 10, alphabet?)`: random string (alphanumeric by default).
+- `randomInt(min: number, max: number)`: random integer.
+- `randomEmail(domain = 'example.com')`: random e-mail address.

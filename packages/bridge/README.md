@@ -6,12 +6,14 @@ This library provides core database connection providers for the Volontariapp mi
 - **PostgresProvider**: Uses TypeORM's `DataSource` underneath.
 - **Neo4jProvider**: Uses the official `neo4j-driver`.
 - **RedisProvider**: Uses `ioredis`.
-- Strict typing and custom error handling using `@volontariapp/errors` instances for seamless microservice integration.
+- Every provider implements `IConnectionProvider<T>`: `connect()`, `disconnect()`, `getDriver()`, `isConnected()`.
+- Failures throw `InternalServerError` from `@volontariapp/errors`.
+- The config interfaces (`IPostgresConfig`, `INeo4jConfig`, `IRedisConfig`) come from `@volontariapp/config`, which this package re-exports.
 
 ## Installation
 
 ```bash
-yarn add @volontariapp/bridge @volontariapp/errors
+yarn add @volontariapp/bridge
 ```
 
 ## Abstract Usage
@@ -54,6 +56,7 @@ import { RedisProvider, IRedisConfig } from '@volontariapp/bridge';
 const config: IRedisConfig = {
   host: 'localhost',
   port: 6379,
+  password: 'password', // required by IRedisConfig
 };
 
 const provider = new RedisProvider(config);
