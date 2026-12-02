@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.3
+
+### Patch Changes
+
+- `JobsOutboxRepository` and `EventQueueRepository` register their model/entity mapping when loaded. Before, a consumer that loaded no domain package registering it (post-processors-runner user and social) failed every job failure status with `No mapping registered from JobsOutboxModel to JobsOutboxEntity`.
+
 ## 0.11.2
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.17.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @volontariapp/outbox@0.11.3
+
 ## 3.17.3
 
 ### Patch Changes
