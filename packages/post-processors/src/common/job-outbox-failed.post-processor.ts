@@ -28,7 +28,9 @@ export class JobOutboxFailedPostProcessor extends BatchPostProcessor<CommonEvent
     const typeStr = eventType.toString();
     return (
       typeStr === CommonEventMessagingType.JOB_OUTBOX_FAILED.toString() ||
-      typeStr.endsWith(':job:outbox:failed')
+      typeStr.endsWith(':job:outbox:failed') ||
+      // the job_audit trigger emits `<domain>:job:outbox:failure`
+      typeStr.endsWith(':job:outbox:failure')
     );
   }
 
@@ -86,11 +88,16 @@ export class JobOutboxFailedPostProcessor extends BatchPostProcessor<CommonEvent
               messageId,
               jobId,
             });
-            const updateResult = await manager.update(
-              JobsOutboxModel,
-              { id: jobId, status: OutboxStatus.PENDING },
-              { status: OutboxStatus.FAILED },
-            );
+            // the dispatcher marks the row COMPLETED once enqueued, before the worker fails it
+            const updateResult = await manager
+              .createQueryBuilder()
+              .update(JobsOutboxModel)
+              .set({ status: OutboxStatus.FAILED })
+              .where('id = :jobId AND status IN (:...statuses)', {
+                jobId,
+                statuses: [OutboxStatus.PENDING, OutboxStatus.COMPLETED],
+              })
+              .execute();
 
             if (updateResult.affected === 0) {
               this.logger.warn(`Race condition avoided: Job ${jobId} already updated or deleted.`, {

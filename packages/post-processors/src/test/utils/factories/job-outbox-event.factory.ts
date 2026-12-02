@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 
 export function makeTestJobOutboxEvent(
   jobId: string,
-  eventType: CommonEventMessagingType,
+  eventType: CommonEventMessagingType | string,
   jobType: string = 'test-job',
   resultPayload: Record<string, unknown> = {},
   errorMessage: string | null = null,
@@ -27,7 +27,7 @@ export function makeTestJobOutboxEvent(
 
   return {
     id: randomUUID(),
-    type: eventType.toString(),
+    type: eventType,
     emitter: 'test-emitter',
     emitterId: randomUUID(),
     correlationId: randomUUID(),
